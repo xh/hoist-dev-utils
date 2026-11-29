@@ -286,6 +286,12 @@ jsdom, with mocks, env stubs and global stubs restored after each test. Styleshe
 an empty module, and with `?inline`, `?raw` or `?url` to an empty string. `@xh/app-changelog.json`
 resolves to `{}`, and a `.md` import to its text.
 
+In CI, with the `CI` environment variable set, the preset runs at most 6 test workers. Vitest's
+own default is one per CPU less one, and Hoist test workers use a lot of memory, so a CI runner with
+many CPUs can run out of memory. Local runs keep Vitest's default. On a runner with the memory to
+spare, raise the cap with `--maxWorkers`, the `VITEST_MAX_WORKERS` environment variable, or
+`maxWorkers` set through `mergeConfig()`.
+
 A run with `--no-isolate`, or in the `vmThreads` or `vmForks` pool, fails, because each test file
 boots its own `XH`. If the installed `@xh/hoist` declares a `vitest` peer dependency, the preset also
 fails on a Vitest major outside that range.
