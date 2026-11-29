@@ -30,8 +30,7 @@ Two config modules over a small shared core:
   for app unit tests, and for hoist-react's own suite with `selfHost: true`. It takes the same
   `env` as `configureRsbuild()` and compiles with the SWC inside Rspack
   (`rspack.experiments.swc.transform`), so tests compile as the build does. It imports nothing
-  from vite or vitest. It loads hoist-react's test kit from `<hoist>/test-support/setup.ts`, which
-  ships from hoist-react 89 (`MIN_HOIST_REACT_TEST_VERSION`).
+  from vite or vitest. It loads hoist-react's test kit from `<hoist>/test-support/setup.ts`.
 - **`configureRsbuild.d.ts`** and **`configureVitest.d.ts`** - hand-written type declarations for
   the two entry points, so a `vitest.config.mts` (or a JS config with `// @ts-check`) gets typed
   options. `SharedEnv` holds the options both configs honor. They import no Vite or Vitest types,
@@ -119,8 +118,7 @@ into the app's `node_modules`. Changes take effect immediately.
 - `MIN_HOIST_REACT_VERSION` in `lib/common.js` enforces the minimum supported hoist-react
   version ('major[.minor]') with a fail-fast build error. Review on each new major and bump
   whenever a release raises the floor, keeping it in sync with the CHANGELOG's "Requires
-  hoist-react" entry and the version-compatibility doc below. `MIN_HOIST_REACT_TEST_VERSION` is the
-  higher floor for `configureVitest()` alone.
+  hoist-react" entry and the version-compatibility doc below.
 
 ### Version compatibility doc (maintained in hoist-react)
 

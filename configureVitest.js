@@ -15,7 +15,7 @@ const _ = require('lodash'),
     {rspack, version: rsbuildVersion} = require('@rsbuild/core');
 
 const {
-    MIN_HOIST_REACT_TEST_VERSION,
+    MIN_HOIST_REACT_VERSION,
     KNOWN_OPTIONS,
     TEST_OPTIONS,
     devUtilsPkg,
@@ -449,7 +449,7 @@ function checkSwcApi() {
 
 // The kit is found by path, so explain why it is missing in terms of the version installed.
 function missingTestKitMessage({root, hoistPath, selfHost, inlineHoist}) {
-    const MIN = MIN_HOIST_REACT_TEST_VERSION;
+    const MIN = MIN_HOIST_REACT_VERSION;
     if (selfHost) {
         return (
             `configureVitest() found no test-support/setup.ts in ${hoistPath} - selfHost is for ` +
@@ -470,14 +470,13 @@ function missingTestKitMessage({root, hoistPath, selfHost, inlineHoist}) {
     if (isVersionBelow(version, MIN)) {
         return (
             `configureVitest() needs hoist-react >= ${MIN} - found v${version}. Upgrade ` +
-            `@xh/hoist to run unit tests. Builds still work with this version.`
+            `@xh/hoist to run unit tests.`
         );
     }
-    return version.includes('SNAPSHOT')
-        ? `@xh/hoist v${version} has no test-support/setup.ts - it predates the unit test kit. ` +
-              `Update to a newer snapshot.`
-        : `@xh/hoist v${version} has no test-support/setup.ts - the installed package is ` +
-              `missing its unit test kit.`;
+    return (
+        `@xh/hoist v${version} has no test-support/setup.ts - the installed package is ` +
+        `missing its unit test kit.`
+    );
 }
 
 // Compare majors with the vitest peer range hoist-react declares, when it declares one. A
