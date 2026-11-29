@@ -448,21 +448,13 @@ describe('configureVitest', () => {
             );
         });
 
-        it('on a hoist-react older than 89, noting that builds still work', () => {
-            const root = makeApp({hoist: {version: '88.1.0'}, kit: false});
+        it('on a hoist-react older than the supported floor', () => {
+            const root = makeApp({hoist: {version: '91.2.0'}, kit: false});
             assert.throws(() => configureVitest({appCode: 'x', root}), {
                 message:
-                    'configureVitest() needs hoist-react >= 89 - found v88.1.0. Upgrade ' +
-                    '@xh/hoist to run unit tests. Builds still work with this version.'
+                    'configureVitest() needs hoist-react >= 92 - found v91.2.0. Upgrade ' +
+                    '@xh/hoist to run unit tests.'
             });
-        });
-
-        it('on a hoist-react 89 snapshot from before the test kit', () => {
-            const root = makeApp({hoist: {version: '89.0.0-SNAPSHOT.1790701102970'}, kit: false});
-            assert.throws(
-                () => configureVitest({appCode: 'x', root}),
-                /v89\.0\.0-SNAPSHOT\.1790701102970 has no test-support\/setup\.ts - it predates the unit test kit\. Update to a newer snapshot\./
-            );
         });
 
         it('on an inline checkout without the test kit', () => {

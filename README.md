@@ -221,11 +221,6 @@ for app unit tests. It compiles specs with the SWC inside Rspack and the same se
 `configureRsbuild()`, so tests run the code the app ships. It also sets the same `XH` constants and
 loads hoist-react's test setup, which starts a fake hoist-core server for each test file.
 
-**Requires hoist-react >= 89.** The preset loads `test-support/setup.ts` from the installed
-`@xh/hoist`, and hoist-react ships its `test-support/` folder from v89. With an older hoist-react,
-the preset fails with a message that names the version it found. Builds still work with that
-version.
-
 This package does not bring the test runners. Add them to the app as devDependencies:
 
 ```bash
