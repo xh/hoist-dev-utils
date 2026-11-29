@@ -11,6 +11,7 @@
 const _ = require('lodash'),
     path = require('path'),
     fs = require('fs'),
+    os = require('os'),
     {rspack, version: rsbuildVersion} = require('@rsbuild/core');
 
 const {
@@ -48,6 +49,10 @@ const IGNORED_BUILD_OPTIONS = {extraModuleRules: 'Rspack rules cannot run under 
 // its own copy.
 const INLINE_TEST_SINGLETONS = ['msw', '@testing-library/react', 'mobx'];
 
+// Cap on test workers in CI. Vitest's default of one per CPU less one can run a CI runner with
+// many CPUs out of memory.
+const CI_MAX_WORKERS = 6;
+
 // Matches `@xh/hoist` and its subpaths, for the alias to a checkout.
 const HOIST_IMPORT = /^@xh\/hoist(?=\/|$)/;
 
@@ -61,6 +66,11 @@ const HOIST_IMPORT = /^@xh\/hoist(?=\/|$)/;
  *      export default defineConfig(configureVitest({appCode: 'myApp'}));
  *
  * Import it by package name - Vite bundles a relative import of this CommonJS file, which fails.
+ *
+ * In CI (`CI` set), test workers are capped at 6 to limit memory use. Raise the cap with
+ * `--maxWorkers`, the `VITEST_MAX_WORKERS` environment variable, or `maxWorkers` via
+ * `mergeConfig()`.
+ *
  * Wrap the result with `mergeConfig()` to add settings. Note that `mergeConfig()` concatenates
  * arrays, so `include` and `setupFiles` are options here. Requires hoist-react >= 89. Run tests
  * against a local hoist-react checkout with `XH_INLINE_HOIST=true vitest`.
@@ -255,6 +265,9 @@ function createConfig(env) {
             // The Vitest default, set explicitly so Vitest stops suggesting `isolate: false`,
             // which xh-guards rejects.
             isolate: true,
+            ...(isCI()
+                ? {maxWorkers: Math.max(1, Math.min(os.availableParallelism() - 1, CI_MAX_WORKERS))}
+                : {}),
             include,
             setupFiles: [
                 ...(anyInline ? [path.join(__dirname, 'lib/vitestInlineHoist.mjs')] : []),
@@ -544,6 +557,12 @@ function majorSatisfies(major, alternative) {
     const min = alternative.match(/\d+/)?.[0];
     if (min == null) return true;
     return /^\s*>/.test(alternative) ? major >= Number(min) : major === Number(min);
+}
+
+// True when running in CI. GitHub Actions and most other CI services set `CI`.
+function isCI() {
+    const ci = process.env.CI;
+    return !!ci && ci !== 'false';
 }
 
 function readPackageJson(dir) {
