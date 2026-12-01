@@ -72,7 +72,7 @@ const HOIST_IMPORT = /^@xh\/hoist(?=\/|$)/;
  * `mergeConfig()`.
  *
  * Wrap the result with `mergeConfig()` to add settings. Note that `mergeConfig()` concatenates
- * arrays, so `include` and `setupFiles` are options here. Requires hoist-react >= 89. Run tests
+ * arrays, so `include` and `setupFiles` are options here. Requires hoist-react >= 92. Run tests
  * against a local hoist-react checkout with `XH_INLINE_HOIST=true vitest`.
  *
  * Takes the same `env` object as `configureRsbuild()`. App identity, `baseUrl`, `inlineHoist`,

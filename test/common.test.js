@@ -64,7 +64,7 @@ describe('checkHoistReactVersion', () => {
 describe('checkRspackVersion', () => {
     it('fails on a blocked version', () => {
         assert.throws(() => checkRspackVersion('2.3.2'), /@rspack\/core v2\.3\.2 is not supported/);
-        assert.throws(() => checkRspackVersion('2.3.3'), /"@rspack\/core": "2\.3\.1"/);
+        assert.throws(() => checkRspackVersion('2.3.3'), /"@rspack\/core": "2\.3\.4"/);
     });
 
     it('allows versions that are not blocked', () => {
