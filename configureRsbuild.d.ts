@@ -205,6 +205,12 @@ declare namespace configureRsbuild {
          * Implies `devFastRefresh: false`. Default true. Dev-mode only.
          */
         devHmr?: boolean;
+        /**
+         * False to compile every dynamic `import()` on dev-server start, not on first request.
+         * Use for e2e tests and other scripted browser runs, where the rebuild that each first
+         * request triggers can break pages already open. Default true. Dev-mode only.
+         */
+        devLazyCompilation?: boolean;
         /** Options to spread onto the defaults for Rsbuild's `server` config. Dev-mode only. */
         devServerOptions?: Record<string, any>;
     }

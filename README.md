@@ -76,6 +76,10 @@ for a developer who prefers full reloads:
 * `XH_DEV_FAST_REFRESH=false` - every JS/TS edit reloads the page. CSS edits still hot-swap.
 * `XH_DEV_HMR=false` - every edit reloads the page, CSS included.
 
+The dev server compiles each dynamic `import()` on first request, then sends an update to every
+open page. Set `XH_DEV_LAZY_COMPILATION=false` to compile them all on start instead. Use it for
+e2e tests and other scripted browser runs, where a rebuild mid-run can break open pages.
+
 Set `XH_DEV_OPEN_BROWSER=false` to stop the dev server opening a browser tab on start. The bare
 root `/` still redirects to `devServerOpenPage`.
 
