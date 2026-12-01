@@ -1,0 +1,22 @@
+### ⚙️ Technical
+
+* Rsbuild is no longer pinned to 2.3.1. Rspack 2.3.4 fixes the minifier bug that left Highcharts
+  charts blank (web-infra-dev/rspack#16695), and Rsbuild 2.3.6 requires it. Remove the
+  `@rspack/core` override from the app's `pnpm-workspace.yaml`. The build still fails fast on Rspack
+  2.3.2 and 2.3.3.
+
+### 🐞 Bug Fixes
+
+* Capped `configureVitest()` test workers at 6 in CI. Vitest's default of one per CPU less one ran
+  a 16-CPU CI runner out of memory. Local runs keep Vitest's default. Raise the cap with
+  `--maxWorkers`, `VITEST_MAX_WORKERS` or `maxWorkers` via `mergeConfig()`.
+* Fixed a duplicate CodeMirror in inline-Hoist builds. An app's own CodeMirror extension, such as
+  `@codemirror/autocomplete`, loaded a second `@codemirror/state` from the app's node_modules.
+  Inline mode now shares `@codemirror/state`, `view` and `language` as one copy - the app's when it
+  installs one, else Hoist's.
+
+### 📚 Libraries
+
+* @xh/eslint-config `8.1 → 8.2`
+* remove-markdown `0.6 → 0.8`
+* type-fest `5.10 → 6.0`

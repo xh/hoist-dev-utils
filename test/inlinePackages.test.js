@@ -264,6 +264,27 @@ describe('planInlinePackages', () => {
             });
         });
 
+        it("shares Hoist's CodeMirror core: the app's copy, else Hoist's, else none", () => {
+            const w = makeWorkspace({appDeps: {react: '19.3.1', '@codemirror/view': '6.44.2'}}),
+                hoistNm = path.join(w.hoistCheckout, 'node_modules');
+            ['@codemirror/state', '@codemirror/view'].forEach(name =>
+                writePkg(path.join(hoistNm, name), {name})
+            );
+            // The app's @codemirror/autocomplete then gets the same state and view as Hoist.
+            const shared = sharedMap(plan(w, '', {inlineHoist: true}));
+            assert.deepEqual(shared['@codemirror/state'], {
+                name: '@codemirror/state',
+                dir: path.join(hoistNm, '@codemirror/state'),
+                source: 'hoist'
+            });
+            assert.deepEqual(shared['@codemirror/view'], {
+                name: '@codemirror/view',
+                dir: path.join(w.appRoot, 'node_modules', '@codemirror/view'),
+                source: 'app'
+            });
+            assert.equal(shared['@codemirror/language'], undefined);
+        });
+
         it("ignores a stray copy of a peer above the app, for Hoist's own", () => {
             const w = makeWorkspace({packages: {'acme-hoist': {peerDependencies: {mobx: '^6'}}}});
             writePkg(path.join(w.ws, 'app', 'node_modules', 'mobx'), {name: 'mobx'});

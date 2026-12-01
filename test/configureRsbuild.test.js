@@ -1,0 +1,98 @@
+/*
+ * This file belongs to Hoist, an application development toolkit
+ * developed by Extremely Heavy Industries (www.xh.io | info@xh.io)
+ *
+ * Copyright © 2026 Extremely Heavy Industries Inc.
+ */
+'use strict';
+
+const assert = require('node:assert/strict'),
+    fs = require('node:fs'),
+    os = require('node:os'),
+    path = require('node:path'),
+    {after, before, describe, it, mock} = require('node:test');
+
+//------------------------
+// Fixture - configureRsbuild() reads the app root from the cwd when first required, so this
+// file moves into a throwaway app before requiring it. Each test file runs in its own process.
+//------------------------
+const tmpRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'xh-rsbuild-config-'))),
+    appRoot = path.join(tmpRoot, 'client-app'),
+    origCwd = process.cwd();
+
+function write(file, content = '') {
+    fs.mkdirSync(path.dirname(file), {recursive: true});
+    fs.writeFileSync(file, content);
+}
+
+write(path.join(appRoot, 'package.json'), JSON.stringify({name: 'app', version: '1.0.0'}));
+write(
+    path.join(appRoot, 'node_modules/@xh/hoist/package.json'),
+    JSON.stringify({name: '@xh/hoist', version: '92.0.0'})
+);
+['app.ts', 'admin.ts'].forEach(f => write(path.join(appRoot, 'src/apps', f), 'export {};'));
+
+process.chdir(appRoot);
+const configureRsbuild = require('../configureRsbuild'),
+    {readCliEnv} = configureRsbuild;
+
+after(() => {
+    process.chdir(origCwd);
+    fs.rmSync(tmpRoot, {recursive: true, force: true});
+});
+
+// The build banner logs to the console.
+async function configure(env = {}) {
+    mock.method(console, 'log', () => {});
+    mock.method(console, 'warn', () => {});
+    try {
+        return await configureRsbuild({appCode: 'test', ...env});
+    } finally {
+        mock.restoreAll();
+    }
+}
+
+//------------------------
+// Specs
+//------------------------
+describe('configureRsbuild', () => {
+    describe('devLazyCompilation', () => {
+        it('leaves lazy compilation to the Rsbuild default when unset', async () => {
+            const {dev} = await configure();
+            assert.equal('lazyCompilation' in dev, false);
+        });
+
+        it('turns lazy compilation off when false', async () => {
+            const {dev} = await configure({devLazyCompilation: false});
+            assert.equal(dev.lazyCompilation, false);
+        });
+
+        it('is read from XH_DEV_LAZY_COMPILATION', () => {
+            assert.deepEqual(readCliEnv({XH_DEV_LAZY_COMPILATION: 'false'}), {
+                devLazyCompilation: false
+            });
+        });
+    });
+
+    describe('history fallback', () => {
+        let rewrites;
+        before(async () => {
+            rewrites = (await configure()).server.historyApiFallback.rewrites;
+        });
+
+        const target = pathname => rewrites.find(it => it.from.test(pathname))?.to;
+
+        it('sends app routes and deep links to the app index', () => {
+            assert.equal(target('/app'), '/app/index.html');
+            assert.equal(target('/app/'), '/app/index.html');
+            assert.equal(target('/app/grids/standard'), '/app/index.html');
+            assert.equal(target('/admin/general/config'), '/admin/index.html');
+        });
+
+        it('does not send root assets that start with an app name to an index', () => {
+            assert.equal(target('/app.deadbeef.hot-update.js'), undefined);
+            assert.equal(target('/admin.deadbeef.hot-update.json'), undefined);
+            assert.equal(target('/apple'), undefined);
+        });
+    });
+});

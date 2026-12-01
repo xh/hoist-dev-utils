@@ -129,11 +129,6 @@ declare namespace configureRsbuild {
          * they use as devDependencies of the app.
          */
         extraModuleRules?: Record<string, any>[];
-        /**
-         * True to load all BlueprintJs icons. Default false loads only the icons Hoist React
-         * needs, for a much smaller bundle.
-         */
-        loadAllBlueprintJsIcons?: boolean;
         /** Root path from which the app will be served, used as the base path for static files. */
         contextRoot?: string;
         /**
@@ -210,6 +205,12 @@ declare namespace configureRsbuild {
          * Implies `devFastRefresh: false`. Default true. Dev-mode only.
          */
         devHmr?: boolean;
+        /**
+         * False to compile every dynamic `import()` on dev-server start, not on first request.
+         * Use for e2e tests and other scripted browser runs, where the rebuild that each first
+         * request triggers can break pages already open. Default true. Dev-mode only.
+         */
+        devLazyCompilation?: boolean;
         /** Options to spread onto the defaults for Rsbuild's `server` config. Dev-mode only. */
         devServerOptions?: Record<string, any>;
     }

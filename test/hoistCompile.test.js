@@ -15,6 +15,7 @@ const assert = require('node:assert/strict'),
 const {
     HOIST_SWC,
     INLINE_HOIST_SINGLETONS,
+    INLINE_HOIST_SHARED_DEPS,
     hoistSwcTransform,
     resolveAppIdentity,
     resolveHoistPath,
@@ -108,6 +109,16 @@ describe('INLINE_HOIST_SINGLETONS', () => {
             ['react', 'react-dom', 'ag-grid-react', 'ag-grid-community']
         );
         assert.ok(Object.isFrozen(INLINE_HOIST_SINGLETONS));
+    });
+});
+
+describe('INLINE_HOIST_SHARED_DEPS', () => {
+    it("lists CodeMirror's core packages, frozen", () => {
+        assert.deepEqual(
+            [...INLINE_HOIST_SHARED_DEPS],
+            ['@codemirror/state', '@codemirror/view', '@codemirror/language']
+        );
+        assert.ok(Object.isFrozen(INLINE_HOIST_SHARED_DEPS));
     });
 });
 

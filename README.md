@@ -76,6 +76,10 @@ for a developer who prefers full reloads:
 * `XH_DEV_FAST_REFRESH=false` - every JS/TS edit reloads the page. CSS edits still hot-swap.
 * `XH_DEV_HMR=false` - every edit reloads the page, CSS included.
 
+The dev server compiles each dynamic `import()` on first request, then sends an update to every
+open page. Set `XH_DEV_LAZY_COMPILATION=false` to compile them all on start instead. Use it for
+e2e tests and other scripted browser runs, where a rebuild mid-run can break open pages.
+
 Set `XH_DEV_OPEN_BROWSER=false` to stop the dev server opening a browser tab on start. The bare
 root `/` still redirects to `devServerOpenPage`.
 
@@ -221,11 +225,6 @@ for app unit tests. It compiles specs with the SWC inside Rspack and the same se
 `configureRsbuild()`, so tests run the code the app ships. It also sets the same `XH` constants and
 loads hoist-react's test setup, which starts a fake hoist-core server for each test file.
 
-**Requires hoist-react >= 89.** The preset loads `test-support/setup.ts` from the installed
-`@xh/hoist`, and hoist-react ships its `test-support/` folder from v89. With an older hoist-react,
-the preset fails with a message that names the version it found. Builds still work with that
-version.
-
 This package does not bring the test runners. Add them to the app as devDependencies:
 
 ```bash
@@ -285,6 +284,12 @@ app names come from `src/apps`, or `['app']` without that folder. Each test file
 jsdom, with mocks, env stubs and global stubs restored after each test. Stylesheet imports resolve to
 an empty module, and with `?inline`, `?raw` or `?url` to an empty string. `@xh/app-changelog.json`
 resolves to `{}`, and a `.md` import to its text.
+
+In CI, with the `CI` environment variable set, the preset runs at most 6 test workers. Vitest's
+own default is one per CPU less one, and Hoist test workers use a lot of memory, so a CI runner with
+many CPUs can run out of memory. Local runs keep Vitest's default. On a runner with the memory to
+spare, raise the cap with `--maxWorkers`, the `VITEST_MAX_WORKERS` environment variable, or
+`maxWorkers` set through `mergeConfig()`.
 
 A run with `--no-isolate`, or in the `vmThreads` or `vmForks` pool, fails, because each test file
 boots its own `XH`. If the installed `@xh/hoist` declares a `vitest` peer dependency, the preset also

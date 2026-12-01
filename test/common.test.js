@@ -54,11 +54,11 @@ describe('isVersionBelow', () => {
 describe('checkHoistReactVersion', () => {
     it('fails the build below the floor, except for an inline checkout', () => {
         assert.throws(
-            () => checkHoistReactVersion({version: '87.0.0'}, false),
+            () => checkHoistReactVersion({version: '91.2.0'}, false),
             /requires hoist-react/
         );
-        assert.doesNotThrow(() => checkHoistReactVersion({version: '87.0.0'}, true));
-        assert.doesNotThrow(() => checkHoistReactVersion({version: '88.0.0'}, false));
+        assert.doesNotThrow(() => checkHoistReactVersion({version: '91.2.0'}, true));
+        assert.doesNotThrow(() => checkHoistReactVersion({version: '92.0.0-SNAPSHOT'}, false));
         assert.doesNotThrow(() => checkHoistReactVersion({version: 'NOT_FOUND'}, false));
     });
 });
@@ -66,7 +66,7 @@ describe('checkHoistReactVersion', () => {
 describe('checkRspackVersion', () => {
     it('fails on a blocked version', () => {
         assert.throws(() => checkRspackVersion('2.3.2'), /@rspack\/core v2\.3\.2 is not supported/);
-        assert.throws(() => checkRspackVersion('2.3.3'), /"@rspack\/core": "2\.3\.1"/);
+        assert.throws(() => checkRspackVersion('2.3.3'), /"@rspack\/core": "2\.3\.4"/);
     });
 
     it('allows versions that are not blocked', () => {

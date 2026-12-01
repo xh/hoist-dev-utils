@@ -14,7 +14,7 @@ import configureRsbuild = require('./configureRsbuild');
 /**
  * Vitest preset for Hoist unit tests. Compiles app and hoist-react code with the same SWC settings
  * as `configureRsbuild()`, sets the same `XH` constants, and loads hoist-react's test setup.
- * Requires hoist-react >= 89. Apps consume it from a `vitest.config.mts`:
+ * Requires hoist-react >= 92. Apps consume it from a `vitest.config.mts`:
  *
  *      import configureVitest from '@xh/hoist-dev-utils/configureVitest';
  *      import {defineConfig} from 'vitest/config';

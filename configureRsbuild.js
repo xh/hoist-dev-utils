@@ -27,12 +27,9 @@ const {
     writeChangelogJson,
     checkNoJsxFiles,
     discoverClientApps,
-    appRouteRewrites,
     pathPrefixFilter,
     manifestContent,
     fileHash,
-    blueprintIconModulePatterns,
-    generateBlueprintIconStubs,
     safeRealpath,
     gitBranch,
     parseFlag,
@@ -150,8 +147,6 @@ const hoistReactPkg = resolveAppPackage('@xh/hoist', basePath),
  * @param {(boolean|string)} [env.sourceMaps=true] - control sourceMap generation. Set to `true` to enable defaults
  *      specific to dev vs. prod builds, `false` to disable source maps entirely, special string `'devOnly'` to enable
  *      default for dev and disable in prod, or any other valid Rspack `devtool` string to specify a mode directly.
- * @param {boolean} [env.loadAllBlueprintJsIcons=false] - false to only load the BlueprintJs icons required by Hoist
- *      React, resulting in a much smaller bundle size. Set to true if your app wishes to access all the BP icons.
  * @param {boolean} [env.minify=true] - false to skip JS/CSS minification in production builds - for diagnosing
  *      built-output issues against readable code. Build output is otherwise identical to a minified build.
  * @param {boolean|Object} [env.buildCache=false] - true to enable Rspack's persistent build cache, which reuses
@@ -182,6 +177,10 @@ const hoistReactPkg = resolveAppPackage('@xh/hoist', basePath),
  * @param {boolean} [env.devHmr=true] - false to turn off hot module replacement entirely, CSS included.
  *      Every edit reloads the page. Implies `devFastRefresh: false`. With `devLiveReload: false` as
  *      well, edits reach the page only on a manual reload. Dev-mode only.
+ * @param {boolean} [env.devLazyCompilation=true] - false to compile every dynamic `import()` up front
+ *      on dev-server start. On by default, as Rsbuild compiles each one on first request, which
+ *      rebuilds and sends an update to every open page. Turn off for e2e tests and other scripted
+ *      browser runs, where those rebuilds can break pages already open. Dev-mode only.
  * @param {(boolean|Object)} [env.devHttps] - `true` to run the dev server locally over SSL with an auto-generated
  *      self-signed cert (browser will warn). Or provide an object of Node `https.createServer` options to enable SSL
  *      while specifying a custom cert/key. Default `false` runs locally over HTTP only. Dev-mode only.
@@ -209,6 +208,7 @@ async function configureRsbuild(env) {
         devOpenBrowser = parseFlag(env.devOpenBrowser, true) === true,
         devHmr = parseFlag(env.devHmr, true) === true,
         devFastRefresh = devHmr && parseFlag(env.devFastRefresh, true) === true,
+        devLazyCompilation = parseFlag(env.devLazyCompilation, true) === true,
         devHost = env.devHost ? env.devHost.toLowerCase() : 'localhost',
         devHttps = prodBuild ? null : _.isPlainObject(env.devHttps) ? env.devHttps : !!env.devHttps,
         devGrailsPort = env.devGrailsPort || 8080,
@@ -325,15 +325,9 @@ async function configureRsbuild(env) {
         copyPublicAssets
     );
 
-    // Generate lightweight stub modules for Blueprint icons, unless app opts into the full set.
-    const loadAllBlueprintJsIcons = parseFlag(env.loadAllBlueprintJsIcons, false) === true,
-        bpIconStubs = loadAllBlueprintJsIcons
-            ? null
-            : generateBlueprintIconStubs(basePath, hoistPath);
-
     // Inline mode: alias each shared name to the one copy every importer gets - each checkout,
     // hoist-react's included, plus their peers and the libraries hoist-react must share with the
-    // app (React for hooks, ag-Grid for `useGridMenuItem`). Aliases are global, so the dependencies
+    // app (React for hooks, ag-Grid for `useGridMenuItem`, CodeMirror's core packages). Aliases are global, so the dependencies
     // a checkout installs share that copy too. See lib/inlinePackages.js.
     replacedAppAliases(resolveAliases, inlinePlan.shared).forEach(key => {
         delete resolveAliases[key];
@@ -630,6 +624,8 @@ async function configureRsbuild(env) {
                   // Full-page fallback when an update cannot be hot-applied (models, element-factory
                   // modules) - off for webpack-dev-server's `--no-live-reload` workflow.
                   liveReload: devLiveReload,
+                  // Left unset, Rsbuild compiles each dynamic import on first request.
+                  ...(devLazyCompilation ? {} : {lazyCompilation: false}),
                   client: {
                       overlay:
                           devClientOverlay === false
@@ -658,8 +654,15 @@ async function configureRsbuild(env) {
                       https: _.isPlainObject(devHttps) ? devHttps : undefined,
                       open:
                           devOpenBrowser && env.devServerOpenPage ? [env.devServerOpenPage] : false,
-                      // Support HTML5 history routes for apps, with /appName/ as the base route for each
-                      historyApiFallback: {rewrites: appRouteRewrites(clientAppNames)},
+                      // Support HTML5 history routes for apps, with /appName/ as the base route for
+                      // each. Match only `/appName` and paths under it, so a missing root asset such
+                      // as `/app.<hash>.hot-update.js` gets a 404, not index.html.
+                      historyApiFallback: {
+                          rewrites: clientAppNames.map(appName => ({
+                              from: new RegExp(`^/${_.escapeRegExp(appName)}(/|$)`),
+                              to: `/${appName}/index.html`
+                          }))
+                      },
                       // Redirect the bare root to a default app, as the `location = /` block in
                       // Hoist's nginx configs does. Runs ahead of Rsbuild's own middleware.
                       setup: devRootRedirect
@@ -776,18 +779,6 @@ async function configureRsbuild(env) {
 
                 appendPlugins(
                     _.compact([
-                        // Load only the BlueprintJS icons used by Hoist-React components - swap the
-                        // icon package entry and path barrels for generated stubs.
-                        ...(bpIconStubs
-                            ? ['entry', 'paths16', 'paths20'].map(
-                                  key =>
-                                      new rspack.NormalModuleReplacementPlugin(
-                                          blueprintIconModulePatterns[key],
-                                          bpIconStubs[key]
-                                      )
-                              )
-                            : []),
-
                         // Avoid bundling all moment.js locales and blowing up the bundle size
                         // See https://github.com/jmblog/how-to-optimize-momentjs-with-webpack
                         new rspack.IgnorePlugin({
@@ -930,6 +921,7 @@ function readCliEnv(processEnv = process.env) {
         XH_DEV_LIVE_RELOAD: 'devLiveReload',
         XH_DEV_FAST_REFRESH: 'devFastRefresh',
         XH_DEV_HMR: 'devHmr',
+        XH_DEV_LAZY_COMPILATION: 'devLazyCompilation',
         XH_DEV_OPEN_BROWSER: 'devOpenBrowser',
         XH_LOG_LEVEL: 'logLevel'
     };
