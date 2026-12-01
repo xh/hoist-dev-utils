@@ -321,7 +321,7 @@ async function configureRsbuild(env) {
 
     // Inline mode: alias each shared name to the one copy every importer gets - each checkout,
     // hoist-react's included, plus their peers and the libraries hoist-react must share with the
-    // app (React for hooks, ag-Grid for `useGridMenuItem`). Aliases are global, so the dependencies
+    // app (React for hooks, ag-Grid for `useGridMenuItem`, CodeMirror's core packages). Aliases are global, so the dependencies
     // a checkout installs share that copy too. See lib/inlinePackages.js.
     replacedAppAliases(resolveAliases, inlinePlan.shared).forEach(key => {
         delete resolveAliases[key];
