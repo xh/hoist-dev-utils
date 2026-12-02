@@ -485,6 +485,13 @@ describe('listeners', () => {
 });
 
 describe('followLog', () => {
+    // Wait for what followLog has printed, not a fixed time, so a slow machine does not fail.
+    async function until(seen: string[], line: string) {
+        for (const end = Date.now() + 5000; !seen.includes(line); await sleep(10)) {
+            if (Date.now() > end) assert.fail(`never printed '${line}': ${JSON.stringify(seen)}`);
+        }
+    }
+
     it('prints the tail, then new lines, and moves to the new log after a restart', async () => {
         const dir = path.join(tmp, 'follow');
         fs.mkdirSync(dir);
@@ -493,17 +500,16 @@ describe('followLog', () => {
         const seen: string[] = [];
         const ctl = new AbortController();
         const done = followLog(log, 2, null, l => seen.push(l), ctl.signal, 20);
-        await sleep(60);
+        await until(seen, 'ERROR c');
         fs.appendFileSync(log, 'd\x1b[31m!\x1b[0m\npart');
-        await sleep(60);
+        await until(seen, 'd!');
         fs.appendFileSync(log, 'ial\n');
-        await sleep(60);
+        await until(seen, 'partial');
         fs.renameSync(log, path.join(dir, 'server.prev.log'));
-        await sleep(60);
         fs.writeFileSync(log, 'new 1\n');
-        await sleep(80);
+        await until(seen, 'new 1');
         fs.appendFileSync(log, 'new 2\n');
-        await sleep(80);
+        await until(seen, 'new 2');
         ctl.abort();
         await done;
         assert.deepEqual(seen, ['b', 'ERROR c', 'd!', 'partial', 'new 1', 'new 2']);
@@ -515,9 +521,9 @@ describe('followLog', () => {
         const seen: string[] = [];
         const ctl = new AbortController();
         const done = followLog(log, 5, /ERROR/, l => seen.push(l), ctl.signal, 20);
-        await sleep(40);
+        await until(seen, 'ERROR 1');
         fs.appendFileSync(log, 'y\nERROR 2\n');
-        await sleep(60);
+        await until(seen, 'ERROR 2');
         ctl.abort();
         await done;
         assert.deepEqual(seen, ['ERROR 1', 'ERROR 2']);

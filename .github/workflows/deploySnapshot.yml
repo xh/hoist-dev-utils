@@ -62,6 +62,12 @@ jobs:
         - name: Build
           run: pnpm build
 
+        # The same checks as the Test workflow, so nothing publishes untested.
+        - name: Type-check and test
+          run: |
+              pnpm typecheck
+              pnpm test
+
         - name: Prepare snapshot version
           id: snapshot
           uses: ./.github/actions/prepare-npm-snapshot-version

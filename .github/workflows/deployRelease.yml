@@ -84,6 +84,12 @@ jobs:
         - name: Build
           run: pnpm build
 
+        # The same checks as the Test workflow, so nothing publishes untested.
+        - name: Type-check and test
+          run: |
+              pnpm typecheck
+              pnpm test
+
         - name: Set release version in package.json and packages/hoist-cli
           env:
               VERSION: ${{ inputs.version }}
