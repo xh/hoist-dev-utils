@@ -1,5 +1,9 @@
 # pnpm settings (pnpm 11+ reads these from this file, not from a `pnpm` field in package.json).
-# This is a single-package repo - the file exists for settings only, not to define a workspace.
+
+# The repo root is @xh/hoist-dev-utils. packages/hoist-cli is @xh/hoist-cli, which dev-utils
+# depends on and which publishes with it, at the same version.
+packages:
+    - 'packages/*'
 
 # Dependency build scripts do not run unless reviewed here; unreviewed scripts are a hard error
 # in CI. @parcel/watcher (via sass's watch-mode support, which this library never uses) has a

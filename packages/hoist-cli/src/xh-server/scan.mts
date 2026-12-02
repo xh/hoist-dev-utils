@@ -6,7 +6,13 @@
  */
 import path from 'node:path';
 import {agentLoginInfo, appCode, findRoot, type AgentLogin} from './app.mts';
-import {resolveHoist} from './checkouts.mts';
+import {
+    checkoutProblem,
+    defaultCheckout,
+    HOIST,
+    HOIST_CORE,
+    inspectCheckouts
+} from '../../lib/checkouts.js';
 import {roleOfPort} from './ports.mts';
 import {
     commandLines,
@@ -37,18 +43,11 @@ export interface RoleView {
     /** For a stopped server: true if xh-server stopped it, so its exit code is no crash. */
     stoppedByRequest: boolean;
     log: string | null;
-    inline: boolean;
-    hoist: string | null;
-    hoistBranch: string | null;
-    /** Variables from --env (server) or --client-env (client). */
+    /** Variables from --rsbuild-env or --grails-env. */
     env: Env;
-    /** For the next inline start: the checkout it would use, or why it can't. */
-    inlineAvailable: boolean;
-    inlineProblem: string | null;
-    inlinePath: string | null;
-    /** Client only. */
-    packages?: {name: string; path: string; branch: string | null}[];
-    /** Server only. */
+    /** The local checkouts it started with: npm packages for Rsbuild, Gradle builds for Grails. */
+    checkouts: {id: string; path: string; branch: string | null}[];
+    /** Grails only. */
     agentLogin?: AgentLogin | null;
     /** Who started it: --owner or XH_SERVER_OWNER, else the stack's last owner. */
     owner: string | null;
@@ -61,8 +60,14 @@ export interface StackView {
     /** The app folder is gone, such as a deleted worktree. Only status and stop work. */
     orphan: boolean;
     agentLoginAvailable: boolean;
-    client: RoleView;
-    server: RoleView;
+    /** xh-checkouts.local.json as it is now. A running server may predate it: see checkouts. */
+    record: {id: string; path: string; branch: string | null; problem: string | null}[];
+    /** Why xh-checkouts.local.json cannot be read, or null. */
+    recordProblem: string | null;
+    /** What `xh-checkouts set` would pick for hoist-react and hoist-core, or why it can't. */
+    defaults: Record<string, {path: string; problem: string | null}>;
+    rsbuild: RoleView;
+    grails: RoleView;
 }
 
 export interface Stack {
@@ -90,29 +95,19 @@ function stoppedView(role: Role): RoleView {
         exitCode: null,
         stoppedByRequest: false,
         log: null,
-        inline: false,
-        hoist: null,
-        hoistBranch: null,
         env: {},
-        inlineAvailable: false,
-        inlineProblem: null,
-        inlinePath: null,
+        checkouts: [],
         owner: null
     };
-    if (role === 'client') ret.packages = [];
-    else ret.agentLogin = null;
+    if (role === 'grails') ret.agentLogin = null;
     return ret;
 }
 
 /**
  * Every stack with a server running, plus the given roots even if stopped.
- * details: look up git branches, the agent login and inline availability, for status.
+ * details: look up git branches, the agent login and the checkouts file, for status.
  */
-export async function scan(
-    extraRoots: string[],
-    details = true,
-    cwd = process.cwd()
-): Promise<Scan> {
+export async function scan(extraRoots: string[], details = true): Promise<Scan> {
     const ports = listeners();
     const found: {dir: string; state: RoleState}[] = [];
     const dirs = new Set(stackDirs());
@@ -138,15 +133,18 @@ export async function scan(
                 root,
                 app,
                 dir,
-                states: {client: null, server: null},
+                states: {rsbuild: null, grails: null},
                 view: {
                     root,
                     app,
                     name: path.basename(root),
                     orphan: !isDir(root),
                     agentLoginAvailable: false,
-                    client: stoppedView('client'),
-                    server: stoppedView('server')
+                    record: [],
+                    recordProblem: null,
+                    defaults: {},
+                    rsbuild: stoppedView('rsbuild'),
+                    grails: stoppedView('grails')
                 }
             };
             stacks.set(root, s);
@@ -181,18 +179,10 @@ export async function scan(
                 port: state.port,
                 pid: state.pid,
                 startedAt: state.startedAt,
-                inline: !!state.hoist,
-                hoist: state.hoist,
-                env: state.env ?? {},
+                env: state.env,
+                checkouts: state.checkouts.map(c => ({...c, branch: null})),
                 owner: state.owner ?? null
             });
-            if (state.role === 'client') {
-                view.packages = Object.entries(state.packages ?? {}).map(([name, p]) => ({
-                    name,
-                    path: p,
-                    branch: null
-                }));
-            }
         })
     );
 
@@ -225,30 +215,37 @@ export async function scan(
 
     if (details) {
         for (const s of stacks.values()) {
-            if (s.view.orphan) {
-                for (const role of ROLES) s.view[role].inlineProblem = 'the app folder is gone';
-                continue;
+            for (const role of ROLES) {
+                for (const c of s.view[role].checkouts) c.branch = branchOf(c.path);
             }
+            if (s.view.orphan) continue;
             const login = agentLoginInfo(s.root, s.app);
             s.view.agentLoginAvailable = !!login;
-            for (const role of ROLES) {
-                const view = s.view[role];
-                if (view.hoist) view.hoistBranch = branchOf(view.hoist);
-                for (const p of view.packages ?? []) p.branch = branchOf(p.path);
-                if (role === 'server') {
-                    const running = view.state !== 'stopped' && !view.external;
-                    view.agentLogin = running && s.states.server?.agentLogin ? login : null;
-                }
-                const {path: p, problem} = resolveHoist(s.root, role, null, cwd);
-                Object.assign(view, {
-                    inlineAvailable: !problem,
-                    inlineProblem: problem,
-                    inlinePath: p
-                });
-            }
+            const grails = s.view.grails;
+            const running = grails.state !== 'stopped' && !grails.external;
+            grails.agentLogin = running && s.states.grails?.agentLogin ? login : null;
+            Object.assign(s.view, checkoutsView(s.root));
         }
     }
     return {stacks, ports};
+}
+
+/** The stack's checkouts file and default checkouts, for status. */
+function checkoutsView(root: string): Pick<StackView, 'record' | 'recordProblem' | 'defaults'> {
+    const report = inspectCheckouts({start: root});
+    const defaults: StackView['defaults'] = {};
+    for (const id of [HOIST, HOIST_CORE]) {
+        const p = defaultCheckout(report.repo, id);
+        defaults[id] = {path: p, problem: checkoutProblem(id, p)};
+    }
+    return {
+        record: report.entries.map(e => ({
+            ...e,
+            branch: e.problem ? null : branchOf(e.path)
+        })),
+        recordProblem: report.problem,
+        defaults
+    };
 }
 
 /**

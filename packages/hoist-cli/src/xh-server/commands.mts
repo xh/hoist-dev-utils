@@ -13,20 +13,13 @@ import {
     appCode,
     checkAgentLogin,
     envPrefix,
-    readAppConfig,
+    packageManager,
     type AgentLogin
 } from './app.mts';
-import type {Plan, Which} from './args.mts';
+import type {Plan} from './args.mts';
 import {rolesOf} from './args.mts';
-import {
-    checkInline,
-    LIB_ENV,
-    LIBS,
-    PACKAGES_VAR,
-    packageManager,
-    resolvePackages
-} from './checkouts.mts';
-import {CLIENT_BASE, pickSlot, portFor, SERVER_BASE, SLOTS, slotOf} from './ports.mts';
+import {inspectCheckouts, isGradleId} from '../../lib/checkouts.js';
+import {GRAILS_BASE, pickSlot, portFor, RSBUILD_BASE, SLOTS, slotOf} from './ports.mts';
 import {
     fitsRole,
     killGroup,
@@ -38,7 +31,15 @@ import {
     type Step
 } from './procs.mts';
 import {scan, type RoleView, type Stack} from './scan.mts';
-import {files, readRole, stackDir, STATE_VERSION, writeRole, type RoleState} from './state.mts';
+import {
+    files,
+    readRole,
+    stackDir,
+    STATE_VERSION,
+    writeRole,
+    type Checkout,
+    type RoleState
+} from './state.mts';
 import {
     branchOf,
     fail,
@@ -55,11 +56,9 @@ import {
 
 /** What one start runs each server with. */
 interface Launch {
-    hoist: Partial<Record<Role, string | null>>;
     agentLogin: boolean;
-    serverEnv: Env;
-    clientEnv: Env;
-    packages: Record<string, string>;
+    grailsEnv: Env;
+    rsbuildEnv: Env;
     /** From --owner or XH_SERVER_OWNER. Null keeps the stack's last owner. */
     owner: string | null;
 }
@@ -73,51 +72,27 @@ export function lastOwner(states: Record<Role, RoleState | null>): string | null
 
 // ---- Text ---------------------------------------------------------------------------------
 
-function envText(env: Env | null | undefined): string {
-    const entries = Object.entries(env ?? {});
-    return entries.length ? 'env ' + entries.map(([k, v]) => `${k}=${v}`).join(' ') : '';
-}
-
-function serverModeText(login: AgentLogin | null | undefined, env: Env | null | undefined) {
+/** How a server runs, for start and status: its checkouts, agent login and variables. */
+function modeText(
+    checkouts: {id: string; path: string; branch?: string | null}[],
+    login: AgentLogin | null | undefined,
+    env: Env | null | undefined
+): string {
     const parts = [];
+    if (checkouts.length) {
+        const refs = checkouts.map(
+            c => `${c.id} ${tilde(c.path)} @ ${c.branch ?? branchOf(c.path)}`
+        );
+        parts.push(`checkouts: ${refs.join(', ')}`);
+    }
     if (login) {
         parts.push(
             `agent login ${login.user} / ${login.password}` + (login.note ? `, ${login.note}` : '')
         );
     }
-    const e = envText(env);
-    if (e) parts.push(e);
+    const entries = Object.entries(env ?? {});
+    if (entries.length) parts.push('env ' + entries.map(([k, v]) => `${k}=${v}`).join(' '));
     return parts.length ? ` (${parts.join('; ')})` : '';
-}
-
-interface PackageRef {
-    name: string;
-    path: string;
-    branch?: string | null;
-}
-
-function clientModeText(packages: PackageRef[], env: Env | null | undefined) {
-    let ret = '';
-    if (packages.length) {
-        const refs = packages.map(
-            p => `${p.name} ${tilde(p.path)} @ ${p.branch ?? branchOf(p.path)}`
-        );
-        ret += ` (packages: ${refs.join(', ')})`;
-    }
-    const e = envText(env);
-    return e ? ret + ` (${e})` : ret;
-}
-
-function inlineText(hoist: string | null | undefined, role: Role): string {
-    return hoist ? ` (inline: ${LIBS[role]} ${tilde(hoist)} @ ${branchOf(hoist)})` : '';
-}
-
-function packageRefs(packages: Record<string, string>): PackageRef[] {
-    return Object.entries(packages).map(([name, p]) => ({name, path: p}));
-}
-
-function packagesOf(view: RoleView): Record<string, string> {
-    return Object.fromEntries((view.packages ?? []).map(p => [p.name, p.path]));
 }
 
 // ---- Start --------------------------------------------------------------------------------
@@ -147,7 +122,7 @@ async function busyPorts(
     } else {
         // No lsof or ss: try each port.
         for (let n = 0; n < SLOTS; n++) {
-            for (const port of [CLIENT_BASE + n, SERVER_BASE + n]) {
+            for (const port of [RSBUILD_BASE + n, GRAILS_BASE + n]) {
                 if (!(await portFree(port))) busy.add(port);
             }
         }
@@ -155,60 +130,53 @@ async function busyPorts(
     return busy;
 }
 
+/**
+ * The checkouts a server builds with, as the app will read them: npm packages for Rsbuild,
+ * Gradle builds for Grails. A bad file or entry fails the app's own build, which logs why.
+ */
+function checkoutsFor(root: string, role: Role, env: Env): Checkout[] {
+    const {entries} = inspectCheckouts({start: root, env: {...process.env, ...env}});
+    return entries
+        .filter(e => isGradleId(e.id) === (role === 'grails'))
+        .map(({id, path}) => ({id, path}));
+}
+
 function launchRole(
     stack: Stack,
     role: Role,
     slot: number,
-    serverPort: number,
+    grailsPort: number,
     launch: Launch,
     owner: string | null
 ) {
     const {root, app, dir} = stack;
     const port = portFor(role, slot);
-    const cfg = readAppConfig(root);
-    const hoist = launch.hoist[role] ?? null;
     let env: Env;
     let steps: Step[];
-    let mode = inlineText(hoist, role);
-    if (role === 'server') {
+    let login: AgentLogin | null = null;
+    if (role === 'grails') {
         // XH: never let two local servers of one app cluster. Hoist names the cluster from app,
         // env, version and user, and the apps join on 127.0.0.1, so two worktrees on one version
         // would share Hazelcast state and one primary. Off gives each server its own cluster.
-        env = {
-            ...javaHome(),
-            [envPrefix(app) + 'MULTI_INSTANCE_ENABLED']: 'false',
-            ...cfg.serverEnv
-        };
-        if (hoist) env[LIB_ENV.server] = hoist;
+        env = {...javaHome(), [envPrefix(app) + 'MULTI_INSTANCE_ENABLED']: 'false'};
         // Real variables win over .env: the app's dotenv plugin doesn't override them.
-        if (launch.agentLogin) Object.assign(env, checkAgentLogin(root, app).env);
-        Object.assign(env, launch.serverEnv);
+        if (launch.agentLogin) {
+            login = checkAgentLogin(root, app);
+            Object.assign(env, login.grailsEnv);
+        }
+        Object.assign(env, launch.grailsEnv);
         const gradlew = IS_WIN ? 'gradlew.bat' : './gradlew';
-        const inline = hoist ? ['-PrunHoistInline=true'] : [];
-        steps = [
-            {cmd: gradlew, args: ['bootRun', ...inline, `--args=--server.port=${port}`], cwd: root}
-        ];
-        mode += serverModeText(
-            launch.agentLogin ? agentLoginInfo(root, app) : null,
-            launch.serverEnv
-        );
+        steps = [{cmd: gradlew, args: ['bootRun', `--args=--server.port=${port}`], cwd: root}];
     } else {
-        env = {XH_DEV_PORT: String(port), XH_DEV_GRAILS_PORT: String(serverPort), ...cfg.clientEnv};
-        if (hoist) env[LIB_ENV.client] = hoist;
-        const pkgs = Object.entries(launch.packages);
-        if (pkgs.length) env[PACKAGES_VAR] = pkgs.map(([n, p]) => `${n}=${p}`).join(',');
-        Object.assign(env, launch.clientEnv);
-        // Each inline package needs its own node_modules, as startWithHoist does for hoist-react.
-        steps = pkgs.map(([, p]) => ({cmd: packageManager(p), args: ['install'], cwd: p}));
+        env = {XH_DEV_PORT: String(port), XH_DEV_GRAILS_PORT: String(grailsPort)};
+        Object.assign(env, launch.rsbuildEnv);
         const clientDir = path.join(root, 'client-app');
-        const script = hoist ? 'startWithHoist' : 'start';
-        steps.push({cmd: packageManager(clientDir), args: ['run', script], cwd: clientDir});
-        mode += clientModeText(packageRefs(launch.packages), launch.clientEnv);
+        steps = [{cmd: packageManager(clientDir), args: ['run', 'start'], cwd: clientDir}];
     }
-    // A variable from the calling shell must not switch on a mode this run doesn't use.
-    const drop = [LIB_ENV.client, LIB_ENV.server, PACKAGES_VAR].filter(v => !(v in env));
+    const roleEnv = role === 'grails' ? launch.grailsEnv : launch.rsbuildEnv;
+    const checkouts = checkoutsFor(root, role, env);
     const startedAt = now();
-    const pid = startRunner(dir, role, steps, env, drop);
+    const pid = startRunner(dir, role, steps, env);
     writeRole(dir, {
         version: STATE_VERSION,
         role,
@@ -218,44 +186,29 @@ function launchRole(
         pid,
         startedAt,
         stopRequestedAt: null,
-        hoist,
-        env: role === 'server' ? launch.serverEnv : launch.clientEnv,
+        checkouts,
+        env: roleEnv,
         owner,
-        ...(role === 'server' ? {agentLogin: launch.agentLogin} : {packages: launch.packages})
+        ...(role === 'grails' ? {agentLogin: launch.agentLogin} : {})
     });
-    console.log(`${role}: starting${mode} on ${port}`);
+    console.log(`${role}: starting${modeText(checkouts, login, roleEnv)} on ${port}`);
 }
 
 /** Say how a server that already runs differs from what the command asked for. */
-function reportRunning(stack: Stack, role: Role, view: RoleView, plan: Plan, launch: Launch) {
+function reportRunning(stack: Stack, role: Role, view: RoleView, plan: Plan) {
     console.log(
-        `${role}: already ${view.state} on ${view.port}` +
-            (view.external ? ' (external)' : '') +
-            (view.inline ? ' (inline)' : '')
+        `${role}: already ${view.state} on ${view.port}` + (view.external ? ' (external)' : '')
     );
-    const asked = plan.modes[role];
-    if (asked != null && asked !== view.inline)
-        console.log(`${role}: restart it to change its inline mode`);
     if (view.external) return;
     const state = stack.states[role];
-    if (role === 'server') {
-        const login = state?.agentLogin ? agentLoginInfo(stack.root, stack.app) : null;
-        const mode = serverModeText(login, view.env);
-        if (mode) console.log(`server: runs with${mode}`);
-        const loginDiffers = plan.agentLogin !== null && plan.agentLogin !== !!state?.agentLogin;
-        const envDiffers = plan.serverEnv !== null && !isDeepStrictEqual(plan.serverEnv, view.env);
-        if (loginDiffers || envDiffers) console.log('server: restart it to change its environment');
-    } else {
-        const running = packagesOf(view);
-        const mode = clientModeText(view.packages ?? [], view.env);
-        if (mode) console.log(`client: runs with${mode}`);
-        if (plan.packageSpecs !== null && !isDeepStrictEqual(launch.packages, running)) {
-            console.log('client: restart it to change its inline packages');
-        }
-        if (plan.clientEnv !== null && !isDeepStrictEqual(plan.clientEnv, view.env)) {
-            console.log('client: restart it to change its environment');
-        }
-    }
+    const login = state?.agentLogin ? agentLoginInfo(stack.root, stack.app) : null;
+    const mode = modeText(view.checkouts, login, view.env);
+    if (mode) console.log(`${role}: runs with${mode}`);
+    const askedEnv = role === 'grails' ? plan.grailsEnv : plan.rsbuildEnv;
+    const envDiffers = askedEnv !== null && !isDeepStrictEqual(askedEnv, view.env);
+    const loginDiffers =
+        role === 'grails' && plan.agentLogin !== null && plan.agentLogin !== !!state?.agentLogin;
+    if (envDiffers || loginDiffers) console.log(`${role}: restart it to change its environment`);
 }
 
 async function startRoles(root: string, roles: Role[], launch: Launch, plan: Plan) {
@@ -269,40 +222,34 @@ async function startRoles(root: string, roles: Role[], launch: Launch, plan: Pla
     }
     const stack = sc.stacks.get(root)!;
     const {view, states} = stack;
-    const runningPort = view.server.port ?? view.client.port;
+    const runningPort = view.grails.port ?? view.rsbuild.port;
     const slot = pickSlot({
         current: runningPort != null ? slotOf(runningPort) : null,
-        previous: slotOf(states.server?.port ?? states.client?.port ?? -1),
+        previous: slotOf(states.grails?.port ?? states.rsbuild?.port ?? -1),
         busy: await busyPorts(stack, sc.stacks, sc.ports)
     });
     if (slot === null) fail(`no free port pair in 3000-${2999 + SLOTS} / 8080-${8079 + SLOTS}`);
     // A start from a caller with no owner, such as a status bar, keeps the stack's owner.
     const owner = launch.owner ?? lastOwner(states);
-    // Server first, so the client proxies to its port.
-    for (const role of ['server', 'client'] as const) {
+    // Grails first, so Rsbuild proxies to its port.
+    for (const role of ['grails', 'rsbuild'] as const) {
         if (!roles.includes(role)) continue;
         if (view[role].state !== 'stopped') {
-            reportRunning(stack, role, view[role], plan, launch);
+            reportRunning(stack, role, view[role], plan);
             continue;
         }
-        const serverPort = view.server.port ?? portFor('server', slot);
-        launchRole(stack, role, slot, serverPort, launch, owner);
+        const grailsPort = view.grails.port ?? portFor('grails', slot);
+        launchRole(stack, role, slot, grailsPort, launch, owner);
     }
 }
 
-export async function start(root: string, plan: Plan, cwd: string) {
+export async function start(root: string, plan: Plan) {
     const {roles} = plan;
-    const hoist: Launch['hoist'] = {};
-    for (const role of roles) {
-        if (plan.modes[role]) hoist[role] = checkInline(root, role, plan.paths[role], cwd);
-    }
-    if (plan.agentLogin && roles.includes('server')) checkAgentLogin(root, appCode(root));
+    if (plan.agentLogin && roles.includes('grails')) checkAgentLogin(root, appCode(root));
     const launch: Launch = {
-        hoist,
         agentLogin: !!plan.agentLogin,
-        serverEnv: plan.serverEnv ?? {},
-        clientEnv: plan.clientEnv ?? {},
-        packages: plan.packageSpecs ? resolvePackages(root, plan.packageSpecs, cwd) : {},
+        grailsEnv: plan.grailsEnv ?? {},
+        rsbuildEnv: plan.rsbuildEnv ?? {},
         owner: plan.owner
     };
     await startRoles(root, roles, launch, plan);
@@ -311,45 +258,26 @@ export async function start(root: string, plan: Plan, cwd: string) {
 // ---- Restart ------------------------------------------------------------------------------
 
 /**
- * Like start, but each setting not given keeps the one the server last ran with: its mode and
- * checkout, the server's agent login and --env, the client's packages and --client-env.
+ * Like start, but each setting not given keeps the one the server last ran with: the Grails
+ * agent login and --grails-env, and --rsbuild-env. Each server reads the checkouts file afresh.
  */
-export async function restart(root: string, plan: Plan, cwd: string) {
+export async function restart(root: string, plan: Plan) {
     const {roles} = plan;
     const sc = await scan([root], false);
     const stack = sc.stacks.get(root)!;
     for (const role of roles) {
         if (stack.view[role].external) {
-            fail(`the ${role} was started outside xh-server; stop it, then start it here`);
+            fail(`${role} was started outside xh-server: stop it, then start it here`);
         }
     }
     const last = stack.states;
-    let packages: Record<string, string>;
-    if (plan.packageSpecs !== null) {
-        packages = resolvePackages(root, plan.packageSpecs, cwd);
-    } else {
-        packages = last.client?.packages ?? {};
-        if (Object.keys(packages).length && roles.includes('client')) {
-            // Re-check: a checkout may be gone, or the app's hoist-dev-utils changed.
-            const specs = Object.entries(packages).map(([n, p]) => `${n}=${p}`);
-            packages = resolvePackages(root, specs, cwd);
-        }
-    }
-    const hoist: Launch['hoist'] = {};
-    for (const role of roles) {
-        const inline = plan.modes[role] ?? !!last[role]?.hoist;
-        if (inline)
-            hoist[role] = checkInline(root, role, plan.paths[role] ?? last[role]?.hoist, cwd);
-    }
     const launch: Launch = {
-        hoist,
-        agentLogin: plan.agentLogin ?? !!last.server?.agentLogin,
-        serverEnv: plan.serverEnv ?? last.server?.env ?? {},
-        clientEnv: plan.clientEnv ?? last.client?.env ?? {},
-        packages,
+        agentLogin: plan.agentLogin ?? !!last.grails?.agentLogin,
+        grailsEnv: plan.grailsEnv ?? last.grails?.env ?? {},
+        rsbuildEnv: plan.rsbuildEnv ?? last.rsbuild?.env ?? {},
         owner: plan.owner
     };
-    if (launch.agentLogin && roles.includes('server')) checkAgentLogin(root, stack.app);
+    if (launch.agentLogin && roles.includes('grails')) checkAgentLogin(root, stack.app);
     await stop(root, roles);
     await startRoles(root, roles, launch, plan);
 }
@@ -385,12 +313,12 @@ export async function stop(root: string, roles: Role[]) {
             // Mark it first, so status reports "stopping" (not "starting") while it shuts down.
             writeRole(stack.dir, {...state, stopRequestedAt: now()});
             // Gradle runs the app JVM under its daemon, outside the runner's process group:
-            // signal the Java process on the server's port too. The client's dev server is in
-            // the group, and any other process on its port, such as a LAN proxy, is not ours.
+            // signal the Java process on the Grails port too. The Rsbuild dev server is in the
+            // group, and any other process on its port, such as a LAN proxy, is not ours.
             const jvms =
-                role === 'server'
+                role === 'grails'
                     ? (sc.ports?.get(state.port) ?? [])
-                          .filter(l => l.pid !== state.pid && fitsRole('server', l.cmd))
+                          .filter(l => l.pid !== state.pid && fitsRole('grails', l.cmd))
                           .map(l => l.pid)
                     : [];
             const pids = [state.pid!, ...jvms];
@@ -431,7 +359,7 @@ function logTail(file: string, lines: number): string[] {
     return lines > 0 ? all.slice(-lines) : all;
 }
 
-export async function wait(root: string, which: Which | null, timeoutSecs: number) {
+export async function wait(root: string, which: Role | null, timeoutSecs: number) {
     const roles = rolesOf(which);
     const deadline = Date.now() + timeoutSecs * 1000;
     while (true) {
@@ -601,20 +529,17 @@ export async function status(root: string | null, showAll: boolean, asJson: bool
             const r = s[role];
             const where = r.port ? ` on ${r.port}` : '';
             const via = r.external ? ' (external)' : '';
-            let mode = r.hoist
-                ? ` (inline: ${tilde(r.hoist)} @ ${r.hoistBranch})`
-                : r.inline
-                  ? ' (inline)'
-                  : '';
-            mode +=
-                role === 'server'
-                    ? serverModeText(r.agentLogin, r.env)
-                    : clientModeText(r.packages ?? [], r.env);
+            const mode = modeText(r.checkouts, r.agentLogin, r.env);
             let exit = '';
             if (r.state === 'stopped' && r.stoppedByRequest) exit = ' (by xh-server)';
             else if (r.state === 'stopped' && r.exitCode !== null)
                 exit = ` (last exit ${r.exitCode})`;
-            console.log(`  ${role.padEnd(6)} ${r.state}${mode}${where}${via}${exit}`);
+            console.log(`  ${role.padEnd(7)} ${r.state}${mode}${where}${via}${exit}`);
+        }
+        if (s.recordProblem) console.log(`  checkouts file: ${s.recordProblem}`);
+        for (const e of s.record) {
+            const at = e.problem ?? `${e.id} ${tilde(e.path)} @ ${e.branch}`;
+            console.log(`  checkouts file: ${at}`);
         }
     }
 }

@@ -209,6 +209,9 @@ importers:
       '@xh/eslint-config':
         specifier: ^8.2.0
         version: 8.2.0(supports-color@8.1.1)
+      '@xh/hoist-cli':
+        specifier: workspace:*
+        version: link:packages/hoist-cli
       lodash:
         specifier: ^4.18.1
         version: 4.18.1
@@ -237,6 +240,8 @@ importers:
       typescript:
         specifier: ~7.0.2
         version: 7.0.2
+
+  packages/hoist-cli: {}
 
 packages:
 

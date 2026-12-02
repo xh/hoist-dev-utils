@@ -9,7 +9,7 @@ import {findRoot} from './app.mts';
 import {HELP, parseArgs, plan} from './args.mts';
 import {logs, restart, start, status, stop, wait} from './commands.mts';
 import {scan} from './scan.mts';
-import {fail, XhServerError, type Role} from './util.mts';
+import {fail, XhServerError} from './util.mts';
 
 /** Run xh-server with the given arguments. Returns the exit code. */
 export async function main(argv: string[]): Promise<number> {
@@ -34,10 +34,10 @@ export async function main(argv: string[]): Promise<number> {
         }
         switch (a.command) {
             case 'start':
-                await start(root, p, cwd);
+                await start(root, p);
                 break;
             case 'restart':
-                await restart(root, p, cwd);
+                await restart(root, p);
                 break;
             case 'stop':
                 await stop(root, p.roles);
@@ -46,9 +46,8 @@ export async function main(argv: string[]): Promise<number> {
                 await wait(root, a.which, a.timeout);
                 break;
             case 'logs':
-                if (a.which !== 'client' && a.which !== 'server')
-                    fail('logs needs client or server');
-                await logs(root, a.which as Role, a.n, a.grep, a.follow);
+                if (!a.which) fail('logs needs rsbuild or grails');
+                await logs(root, a.which, a.n, a.grep, a.follow);
                 break;
         }
         return 0;

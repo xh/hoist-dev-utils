@@ -9,11 +9,15 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {after, describe, it} from 'node:test';
-import {agentLoginInfo, appCode, envPrefix, findRoot} from '../src/xh-server/app.mts';
-import {parseArgs, plan, rolesOf} from '../src/xh-server/args.mts';
-import {locateCheckout, resolveHoist, resolvePackages} from '../src/xh-server/checkouts.mts';
-import {followLog, grepRegExp, lastOwner} from '../src/xh-server/commands.mts';
-import {pickSlot, portFor, slotOf} from '../src/xh-server/ports.mts';
+import {
+    agentLoginInfo,
+    appCode,
+    envPrefix,
+    findRoot
+} from '../packages/hoist-cli/src/xh-server/app.mts';
+import {parseArgs, plan, rolesOf} from '../packages/hoist-cli/src/xh-server/args.mts';
+import {followLog, grepRegExp, lastOwner} from '../packages/hoist-cli/src/xh-server/commands.mts';
+import {pickSlot, portFor, slotOf} from '../packages/hoist-cli/src/xh-server/ports.mts';
 import {
     fitsRole,
     parseLsof,
@@ -21,8 +25,8 @@ import {
     pidAlive,
     pingHost,
     startRunner
-} from '../src/xh-server/procs.mts';
-import {externalRoot} from '../src/xh-server/scan.mts';
+} from '../packages/hoist-cli/src/xh-server/procs.mts';
+import {externalRoot, scan} from '../packages/hoist-cli/src/xh-server/scan.mts';
 import {
     files,
     readExit,
@@ -30,8 +34,8 @@ import {
     stackDir,
     stackDirs,
     writeRole
-} from '../src/xh-server/state.mts';
-import {sleep, XhServerError} from '../src/xh-server/util.mts';
+} from '../packages/hoist-cli/src/xh-server/state.mts';
+import {sleep, XhServerError} from '../packages/hoist-cli/src/xh-server/util.mts';
 
 //------------------------
 // Fixtures - throwaway layouts under the OS temp dir.
@@ -44,35 +48,21 @@ function write(file: string, text: string) {
     fs.writeFileSync(file, text);
 }
 
-/** A Hoist app at dev/<rel>, with a startWithHoist script and a dev-utils that reads the vars. */
+/** A Hoist app at dev/<rel>, a git repo. */
 function makeApp(dev: string, rel: string, code = 'toolbox') {
     const root = path.join(dev, rel);
     write(path.join(root, 'build.gradle'), '');
-    write(
-        path.join(root, 'settings.gradle'),
-        `rootProject.name = '${code}'\n// XH_HOIST_CORE_PATH`
-    );
-    const scripts = {
-        start: 'rsbuild dev',
-        startWithHoist: 'cd ${XH_HOIST_REACT_PATH:-../../hoist-react}'
-    };
+    write(path.join(root, '.git', 'HEAD'), '');
+    write(path.join(root, 'settings.gradle'), `rootProject.name = '${code}'`);
     write(
         path.join(root, 'client-app', 'package.json'),
-        JSON.stringify({scripts, dependencies: {'@xh/hoist': '^92.0.0'}})
+        JSON.stringify({scripts: {start: 'rsbuild dev'}, dependencies: {'@xh/hoist': '^92.0.0'}})
     );
-    const devUtils = path.join(root, 'client-app', 'node_modules', '@xh', 'hoist-dev-utils');
-    write(path.join(devUtils, 'lib', 'hoistCompile.js'), "'XH_HOIST_REACT_PATH'");
-    write(path.join(devUtils, 'lib', 'inlinePackages.js'), "'XH_INLINE_PACKAGES'");
     return root;
 }
 
 function makeHoistReact(dir: string) {
     write(path.join(dir, 'package.json'), JSON.stringify({name: '@xh/hoist'}));
-    return dir;
-}
-
-function makeHoistCore(dir: string) {
-    write(path.join(dir, 'settings.gradle'), '');
     return dir;
 }
 
@@ -88,33 +78,34 @@ const throwsUser = (fn: () => unknown, msg: RegExp) =>
 // Arguments
 //------------------------
 describe('parseArgs', () => {
-    it('reads the command, role and options in any order', () => {
-        const a = parseArgs(['--dir', '/x', 'logs', 'server', '-n', '20', '--grep=ERROR', '-f']);
+    it('reads the command, server and options in any order', () => {
+        const a = parseArgs(['--dir', '/x', 'logs', 'grails', '-n', '20', '--grep=ERROR', '-f']);
         assert.equal(a.follow, true);
         assert.equal(a.command, 'logs');
-        assert.equal(a.which, 'server');
+        assert.equal(a.which, 'grails');
         assert.equal(a.dir, '/x');
         assert.equal(a.n, 20);
         assert.equal(a.grep, 'ERROR');
+        assert.equal(parseArgs(['start']).which, null);
     });
 
     it('reads switches and their --no- forms', () => {
-        const a = parseArgs([
-            'restart',
-            '--no-inline-client',
-            '--inline-server',
-            '--no-agent-login'
-        ]);
-        assert.equal(a.inlineClient, false);
-        assert.equal(a.inlineServer, true);
-        assert.equal(a.agentLogin, false);
-        assert.equal(a.inline, null);
+        assert.equal(parseArgs(['restart', '--agent-login']).agentLogin, true);
+        assert.equal(parseArgs(['restart', '--no-agent-login']).agentLogin, false);
+        assert.equal(parseArgs(['restart', '--no-grails-env']).noGrailsEnv, true);
     });
 
     it('collects repeated list options', () => {
-        const a = parseArgs(['start', '--env', 'A=1', '--env=B=2', '--client-env', 'C=3']);
-        assert.deepEqual(a.env, ['A=1', 'B=2']);
-        assert.deepEqual(a.clientEnv, ['C=3']);
+        const a = parseArgs([
+            'start',
+            '--grails-env',
+            'A=1',
+            '--grails-env=B=2',
+            '--rsbuild-env',
+            'C=3'
+        ]);
+        assert.deepEqual(a.grailsEnv, ['A=1', 'B=2']);
+        assert.deepEqual(a.rsbuildEnv, ['C=3']);
     });
 
     it('shows help with no command, -h or --help', () => {
@@ -123,88 +114,58 @@ describe('parseArgs', () => {
         assert.equal(parseArgs(['--help']).command, 'help');
     });
 
-    it('rejects unknown commands, roles and options', () => {
+    it('rejects unknown commands, servers and options, the old ones included', () => {
         throwsUser(() => parseArgs(['launch']), /unknown command 'launch'/);
-        throwsUser(() => parseArgs(['start', 'db']), /'db' is not client, server or both/);
-        throwsUser(() => parseArgs(['start', '--inlin']), /unknown option --inlin/);
+        throwsUser(() => parseArgs(['start', 'both']), /'both' is not rsbuild or grails/);
+        throwsUser(() => parseArgs(['start', 'client']), /'client' is not rsbuild or grails/);
+        for (const old of ['--inline', '--inline-client', '--hoist-react=x', '--env=A=1']) {
+            throwsUser(() => parseArgs(['start', old]), /unknown option/);
+        }
         throwsUser(() => parseArgs(['start', '-x']), /unknown option -x/);
-        throwsUser(() => parseArgs(['start', 'client', 'extra']), /unexpected argument 'extra'/);
-        throwsUser(() => parseArgs(['logs', 'client', '-n', 'ten']), /positive whole number/);
+        throwsUser(() => parseArgs(['start', 'grails', 'extra']), /unexpected argument 'extra'/);
+        throwsUser(() => parseArgs(['logs', 'grails', '-n', 'ten']), /positive whole number/);
         throwsUser(() => parseArgs(['start', '--dir']), /--dir needs a value/);
         throwsUser(() => parseArgs(['start', '--json=yes']), /takes no value/);
     });
 });
 
 describe('plan', () => {
-    const planOf = (...argv: string[]) => plan(parseArgs(argv));
+    const planOf = (...argv: string[]) => plan(parseArgs(argv), {});
 
     it('targets both servers by default', () => {
-        assert.deepEqual(rolesOf(null), ['client', 'server']);
-        assert.deepEqual(planOf('start').roles, ['client', 'server']);
-        assert.deepEqual(planOf('start', 'server').roles, ['server']);
+        assert.deepEqual(rolesOf(null), ['rsbuild', 'grails']);
+        assert.deepEqual(planOf('start').roles, ['rsbuild', 'grails']);
+        assert.deepEqual(planOf('start', 'grails').roles, ['grails']);
     });
 
-    it('leaves modes unset unless a flag sets them', () => {
-        assert.deepEqual(planOf('restart').modes, {client: null, server: null});
-        assert.deepEqual(planOf('start', '--inline').modes, {client: true, server: true});
-        assert.deepEqual(planOf('start', '--inline', '--no-inline-server').modes, {
-            client: true,
-            server: false
-        });
-    });
-
-    it('takes a checkout path as inline for its server', () => {
-        const p = planOf('start', 'client', '--hoist-react', 'my-branch');
-        assert.deepEqual(p.modes, {client: true});
-        assert.equal(p.paths.client, 'my-branch');
-    });
-
-    it('rejects a checkout path that contradicts its flags or role', () => {
-        throwsUser(() => planOf('start', 'server', '--hoist-react', 'x'), /needs the client/);
-        throwsUser(
-            () => planOf('start', '--hoist-core', 'x', '--no-inline'),
-            /drop the --no-inline/
-        );
-        throwsUser(() => planOf('start', 'client', '--inline-server'), /needs the server/);
-        throwsUser(() => planOf('stop', '--inline'), /only apply to start and restart/);
-    });
-
-    it('parses server and client environments', () => {
+    it('parses each server environment', () => {
         const p = planOf(
             'start',
-            '--env',
+            '--grails-env',
             'A=1=2',
-            '--client-env',
+            '--rsbuild-env',
             'XH_DEV_LAZY_COMPILATION=false'
         );
-        assert.deepEqual(p.serverEnv, {A: '1=2'});
-        assert.deepEqual(p.clientEnv, {XH_DEV_LAZY_COMPILATION: 'false'});
-        assert.deepEqual(planOf('restart', '--no-env').serverEnv, {});
-        assert.deepEqual(planOf('restart', '--no-client-env').clientEnv, {});
-        assert.equal(planOf('restart').serverEnv, null);
-        assert.equal(planOf('restart').clientEnv, null);
+        assert.deepEqual(p.grailsEnv, {A: '1=2'});
+        assert.deepEqual(p.rsbuildEnv, {XH_DEV_LAZY_COMPILATION: 'false'});
+        assert.deepEqual(planOf('restart', '--no-grails-env').grailsEnv, {});
+        assert.deepEqual(planOf('restart', '--no-rsbuild-env').rsbuildEnv, {});
+        assert.equal(planOf('restart').grailsEnv, null);
+        assert.equal(planOf('restart').rsbuildEnv, null);
     });
 
-    it('rejects environments that do not fit', () => {
-        throwsUser(() => planOf('start', '--env', 'NOEQUALS'), /--env takes KEY=VAL/);
-        throwsUser(() => planOf('start', '--env', '1A=x'), /--env takes KEY=VAL/);
-        throwsUser(() => planOf('start', 'client', '--agent-login'), /include the server/);
-        throwsUser(() => planOf('start', 'server', '--client-env', 'A=1'), /include the client/);
-        throwsUser(() => planOf('start', '--env', 'A=1', '--no-env'), /not both/);
+    it('rejects options that do not fit the command or server', () => {
+        throwsUser(() => planOf('start', '--grails-env', 'NOEQUALS'), /--grails-env takes KEY=VAL/);
+        throwsUser(() => planOf('start', '--grails-env', '1A=x'), /--grails-env takes KEY=VAL/);
+        throwsUser(() => planOf('start', 'rsbuild', '--agent-login'), /include grails/);
+        throwsUser(() => planOf('start', 'grails', '--rsbuild-env', 'A=1'), /include rsbuild/);
+        throwsUser(() => planOf('start', '--grails-env', 'A=1', '--no-grails-env'), /not both/);
         throwsUser(
-            () => planOf('wait', '--client-env', 'A=1'),
+            () => planOf('wait', '--rsbuild-env', 'A=1'),
             /only applies to start and restart/
         );
-    });
-
-    it('reads inline packages', () => {
-        assert.deepEqual(
-            planOf('start', '--inline-package', '@xh/a', '--inline-package', 'b=.').packageSpecs,
-            ['@xh/a', 'b=.']
-        );
-        assert.deepEqual(planOf('restart', '--no-inline-packages').packageSpecs, []);
-        assert.equal(planOf('restart').packageSpecs, null);
-        throwsUser(() => planOf('start', 'server', '--inline-package', 'x'), /include the client/);
+        throwsUser(() => planOf('stop', '--agent-login'), /only applies to start and restart/);
+        throwsUser(() => planOf('start', '-f'), /--follow only applies to logs/);
     });
 });
 
@@ -213,8 +174,8 @@ describe('plan', () => {
 //------------------------
 describe('ports', () => {
     it('maps slots to port pairs', () => {
-        assert.equal(portFor('client', 2), 3002);
-        assert.equal(portFor('server', 2), 8082);
+        assert.equal(portFor('rsbuild', 2), 3002);
+        assert.equal(portFor('grails', 2), 8082);
         assert.equal(slotOf(8089), 9);
         assert.equal(slotOf(3010), null);
         assert.equal(slotOf(-1), null);
@@ -258,111 +219,74 @@ describe('apps', () => {
     it("reads the agent login from the app's xh-server.json", () => {
         const root = makeApp(newDev(), 'toolbox');
         assert.equal(agentLoginInfo(root, 'toolbox'), null);
-        write(
-            path.join(root, 'xh-server.json'),
-            JSON.stringify({
-                agentLogin: {user: 'u', password: 'p', note: 'n', env: {APP_TOOLBOX_USE_H2: 'true'}}
-            })
-        );
+        const config = (data: unknown) =>
+            write(path.join(root, 'xh-server.json'), JSON.stringify(data));
+        config({
+            agentLogin: {
+                user: 'u',
+                password: 'p',
+                note: 'n',
+                grailsEnv: {APP_TOOLBOX_USE_H2: 'true'}
+            }
+        });
         assert.deepEqual(agentLoginInfo(root, 'toolbox'), {
             user: 'u',
             password: 'p',
             note: 'n',
-            env: {
+            grailsEnv: {
                 APP_TOOLBOX_USE_H2: 'true',
                 APP_TOOLBOX_BOOTSTRAP_ADMIN_USER: 'u',
                 APP_TOOLBOX_BOOTSTRAP_ADMIN_PASSWORD: 'p'
             }
         });
-        write(path.join(root, 'xh-server.json'), '{"serverEnv": {"A": 1}}');
-        throwsUser(() => agentLoginInfo(root, 'toolbox'), /serverEnv must map variable names/);
-        write(path.join(root, 'xh-server.json'), '{oops');
-        throwsUser(() => agentLoginInfo(root, 'toolbox'), /not valid JSON/);
+    });
+
+    it('rejects a config with keys it does not know, so none is silently ignored', () => {
+        const root = makeApp(newDev(), 'toolbox');
+        const fails = (text: string, re: RegExp) => {
+            write(path.join(root, 'xh-server.json'), text);
+            throwsUser(() => agentLoginInfo(root, 'toolbox'), re);
+        };
+        fails('{"serverEnv": {}}', /holds "serverEnv". It may hold only agentLogin/);
+        fails('{"agentLogin": {"user": "u", "env": {}}}', /agentLogin holds "env"/);
+        fails('{"agentLogin": {"grailsEnv": {"A": 1}}}', /grailsEnv must map variable names/);
+        fails('{oops', /not valid JSON/);
     });
 });
 
-describe('checkouts', () => {
-    it('uses the sibling checkout from a main checkout', () => {
+describe('status of the checkouts file', () => {
+    it('reports the file, each entry and the default checkouts, without throwing', async () => {
         const dev = newDev();
         const root = makeApp(dev, 'toolbox');
-        makeHoistReact(path.join(dev, 'hoist-react'));
-        makeHoistCore(path.join(dev, 'hoist-core'));
-        assert.deepEqual(resolveHoist(root, 'client', null, root), {
-            path: path.join(dev, 'hoist-react'),
-            problem: null
-        });
-        assert.equal(resolveHoist(root, 'server', null, root).path, path.join(dev, 'hoist-core'));
-    });
-
-    it('pairs a worktree with the same-named library worktree, else fails with a hint', () => {
-        const dev = newDev();
-        const root = makeApp(dev, 'toolbox-worktrees/feat');
-        makeHoistReact(path.join(dev, 'hoist-react'));
-        makeHoistReact(path.join(dev, 'hoist-react-worktrees', 'other'));
-        const missing = resolveHoist(root, 'client', null, root);
-        assert.equal(missing.path, null);
-        assert.match(missing.problem!, /no hoist-react worktree named feat/);
-        assert.match(missing.problem!, /Its worktrees: other/);
-        assert.match(missing.problem!, /Pass --hoist-react PATH/);
-
-        makeHoistReact(path.join(dev, 'hoist-react-worktrees', 'feat'));
-        assert.equal(
-            resolveHoist(root, 'client', null, root).path,
-            path.join(dev, 'hoist-react-worktrees', 'feat')
+        makeHoistReact(path.join(dev, 'hoist-react-worktrees', 'x'));
+        write(
+            path.join(root, 'xh-checkouts.local.json'),
+            JSON.stringify({'@xh/hoist': '../hoist-react-worktrees/x', '@xh/kit': '../nope'})
         );
-    });
+        process.env.XH_SERVER_STATE_DIR = path.join(tmp, 'status-state');
+        try {
+            const view = (await scan([root])).stacks.get(root)!.view;
+            assert.deepEqual(
+                view.record.map(e => [e.id, e.path, !!e.problem]),
+                [
+                    ['@xh/hoist', path.join(dev, 'hoist-react-worktrees', 'x'), false],
+                    ['@xh/kit', path.join(dev, 'nope'), true]
+                ]
+            );
+            assert.equal(view.recordProblem, null);
+            assert.equal(view.defaults['@xh/hoist'].path, path.join(dev, 'hoist-react'));
+            assert.match(view.defaults['@xh/hoist'].problem!, /does not exist/);
+            assert.deepEqual(Object.keys(view.defaults), ['@xh/hoist', 'io.xh:hoist-core']);
+            assert.equal(view.rsbuild.state, 'stopped');
+            assert.deepEqual(view.grails.checkouts, []);
 
-    it('takes a bare worktree name, a relative path or a tilde-free absolute path', () => {
-        const dev = newDev();
-        const root = makeApp(dev, 'toolbox-worktrees/feat');
-        const other = makeHoistReact(path.join(dev, 'hoist-react-worktrees', 'other'));
-        assert.equal(resolveHoist(root, 'client', 'other', root).path, other);
-        assert.equal(resolveHoist(root, 'client', '.', other).path, other);
-        assert.equal(resolveHoist(root, 'client', other, '/').path, other);
-        assert.equal(locateCheckout(root, 'hoist-react', 'nope', root).path, null);
-    });
-
-    it("refuses a non-sibling checkout for an app that can't read the variable", () => {
-        const dev = newDev();
-        const root = makeApp(dev, 'toolbox');
-        write(path.join(root, 'settings.gradle'), "rootProject.name = 'toolbox'");
-        const core = makeHoistCore(path.join(dev, 'hoist-core-worktrees', 'x'));
-        const r = resolveHoist(root, 'server', core, root);
-        assert.equal(r.path, null);
-        assert.match(
-            r.problem!,
-            /can only use \.\.\/hoist-core: its settings.gradle doesn't read XH_HOIST_CORE_PATH/
-        );
-    });
-
-    it('checks that a checkout holds the right library', () => {
-        const dev = newDev();
-        const root = makeApp(dev, 'toolbox');
-        fs.mkdirSync(path.join(dev, 'hoist-react'));
-        assert.match(
-            resolveHoist(root, 'client', null, root).problem!,
-            /not a hoist-react checkout/
-        );
-    });
-
-    it('resolves inline packages by name, with or without a path', () => {
-        const dev = newDev();
-        const root = makeApp(dev, 'toolbox');
-        const kit = path.join(dev, 'hoist-chat-kit');
-        write(path.join(kit, 'package.json'), JSON.stringify({name: '@xh/hoist-chat-kit'}));
-        assert.deepEqual(resolvePackages(root, ['@xh/hoist-chat-kit'], root), {
-            '@xh/hoist-chat-kit': kit
-        });
-        assert.deepEqual(resolvePackages(root, [`@xh/hoist-chat-kit=${kit}`], '/'), {
-            '@xh/hoist-chat-kit': kit
-        });
-        throwsUser(() => resolvePackages(root, ['@xh/hoist'], root), /not --inline-package/);
-        throwsUser(() => resolvePackages(root, ['Bad Name'], root), /takes NAME\[=PATH\]/);
-        throwsUser(() => resolvePackages(root, ['@xh/other'], root), /no other checkout/);
-        throwsUser(
-            () => resolvePackages(root, [`@xh/other=${kit}`], root),
-            /holds @xh\/hoist-chat-kit, not @xh\/other/
-        );
+            write(path.join(root, 'xh-checkouts.local.json'), '{oops');
+            const bad = (await scan([root])).stacks.get(root)!.view;
+            assert.match(bad.recordProblem!, /not valid JSON/);
+            assert.deepEqual(bad.record, []);
+        } finally {
+            delete process.env.XH_SERVER_STATE_DIR;
+        }
     });
 });
 
@@ -384,25 +308,25 @@ describe('state', () => {
         const dir = stackDir('/dev/toolbox', home);
         const state = {
             version: 1,
-            role: 'server' as const,
+            role: 'grails' as const,
             root: '/dev/toolbox',
             app: 'toolbox',
             port: 8080,
             pid: 123,
             startedAt: '2026-12-02T10:00:00.000Z',
-            hoist: null,
+            checkouts: [{id: 'io.xh:hoist-core', path: '/dev/hoist-core'}],
             env: {A: '1'},
             agentLogin: true
         };
         writeRole(dir, state);
-        assert.deepEqual(readRole(dir, 'server'), state);
-        assert.equal(readRole(dir, 'client'), null);
+        assert.deepEqual(readRole(dir, 'grails'), state);
+        assert.equal(readRole(dir, 'rsbuild'), null);
         assert.deepEqual(stackDirs(home), [dir]);
 
-        write(files.exit(dir, 'server'), JSON.stringify({code: 1, at: '2026-12-02T09:00:00.000Z'}));
+        write(files.exit(dir, 'grails'), JSON.stringify({code: 1, at: '2026-12-02T09:00:00.000Z'}));
         assert.equal(readExit(dir, state), null);
         write(
-            files.exit(dir, 'server'),
+            files.exit(dir, 'grails'),
             JSON.stringify({code: 143, at: '2026-12-02T11:00:00.000Z'})
         );
         assert.equal(readExit(dir, state)?.code, 143);
@@ -419,25 +343,25 @@ describe('runner', {skip: process.platform === 'win32'}, () => {
             {cmd: node, args: ['-e', 'console.log("two"); process.exit(3)'], cwd: tmp},
             {cmd: node, args: ['-e', 'console.log("never")'], cwd: tmp}
         ];
-        const pid = startRunner(dir, 'client', steps, {XH_TEST: 'hi'});
+        const pid = startRunner(dir, 'rsbuild', steps, {XH_TEST: 'hi'});
         for (let i = 0; i < 100 && pidAlive(pid); i++) await sleep(100);
-        const log = fs.readFileSync(files.log(dir, 'client'), 'utf8');
+        const log = fs.readFileSync(files.log(dir, 'rsbuild'), 'utf8');
         assert.match(log, /one hi/);
         assert.match(log, /two/);
         assert.doesNotMatch(log, /never/);
-        assert.equal(JSON.parse(fs.readFileSync(files.exit(dir, 'client'), 'utf8')).code, 3);
+        assert.equal(JSON.parse(fs.readFileSync(files.exit(dir, 'rsbuild'), 'utf8')).code, 3);
     });
 
     it('stops its whole process group on SIGTERM', async () => {
         const dir = path.join(tmp, 'runner2');
         const steps = [{cmd: node, args: ['-e', 'setInterval(() => {}, 1000)'], cwd: tmp}];
-        const pid = startRunner(dir, 'server', steps, {});
+        const pid = startRunner(dir, 'grails', steps, {});
         await sleep(500);
         assert.ok(pidAlive(pid));
         process.kill(-pid, 'SIGTERM');
         for (let i = 0; i < 50 && pidAlive(pid); i++) await sleep(100);
         assert.ok(!pidAlive(pid));
-        assert.equal(JSON.parse(fs.readFileSync(files.exit(dir, 'server'), 'utf8')).code, 143);
+        assert.equal(JSON.parse(fs.readFileSync(files.exit(dir, 'grails'), 'utf8')).code, 143);
     });
 });
 
@@ -461,22 +385,22 @@ describe('owner', () => {
     });
 
     it("falls back to the stack's most recent owner", () => {
-        const base = {version: 1, root: '/r', app: 'a', port: 1, pid: 1, hoist: null, env: {}};
-        const client = {
+        const base = {version: 1, root: '/r', app: 'a', port: 1, pid: 1, checkouts: [], env: {}};
+        const rsbuild = {
             ...base,
-            role: 'client' as const,
+            role: 'rsbuild' as const,
             startedAt: '2026-12-02T10:00:00Z',
             owner: 'old'
         };
-        const server = {
+        const grails = {
             ...base,
-            role: 'server' as const,
+            role: 'grails' as const,
             startedAt: '2026-12-02T11:00:00Z',
             owner: 'new'
         };
-        assert.equal(lastOwner({client, server}), 'new');
-        assert.equal(lastOwner({client, server: {...server, owner: null}}), 'old');
-        assert.equal(lastOwner({client: null, server: null}), null);
+        assert.equal(lastOwner({rsbuild, grails}), 'new');
+        assert.equal(lastOwner({rsbuild, grails: {...grails, owner: null}}), 'old');
+        assert.equal(lastOwner({rsbuild: null, grails: null}), null);
     });
 });
 
@@ -510,15 +434,15 @@ describe('listeners', () => {
         assert.deepEqual(map.get(8080), [{pid: 99, host: '[::ffff:127.0.0.1]', cmd: null}]);
     });
 
-    it('counts only Java as a server and Rsbuild or webpack as a client', () => {
+    it('counts only Java as Grails and Rsbuild or webpack as Rsbuild', () => {
         assert.ok(
-            fitsRole('server', '/Library/Java/jdk-25/Contents/Home/bin/java -Dx=1 Application')
+            fitsRole('grails', '/Library/Java/jdk-25/Contents/Home/bin/java -Dx=1 Application')
         );
-        assert.ok(!fitsRole('server', 'node server.js'));
-        assert.ok(fitsRole('client', 'node /app/node_modules/@rsbuild/core/bin/rsbuild.js dev'));
-        assert.ok(fitsRole('client', 'node node_modules/.bin/webpack serve'));
-        assert.ok(!fitsRole('client', 'node /tmp/lanproxy.mjs 192.168.1.241 3002 3002'));
-        assert.ok(fitsRole('client', null));
+        assert.ok(!fitsRole('grails', 'node server.js'));
+        assert.ok(fitsRole('rsbuild', 'node /app/node_modules/@rsbuild/core/bin/rsbuild.js dev'));
+        assert.ok(fitsRole('rsbuild', 'node node_modules/.bin/webpack serve'));
+        assert.ok(!fitsRole('rsbuild', 'node /tmp/lanproxy.mjs 192.168.1.241 3002 3002'));
+        assert.ok(fitsRole('rsbuild', null));
     });
 
     it('pings a wildcard listener on localhost and others on their address', () => {

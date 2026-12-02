@@ -6,17 +6,17 @@
  */
 import type {Role} from './util.mts';
 
-/** Each stack gets a slot n: the client on 3000+n and the server on 8080+n. */
-export const CLIENT_BASE = 3000;
-export const SERVER_BASE = 8080;
+/** Each stack gets a slot n: Rsbuild on 3000+n and Grails on 8080+n. */
+export const RSBUILD_BASE = 3000;
+export const GRAILS_BASE = 8080;
 export const SLOTS = 10;
 
 export function portFor(role: Role, slot: number): number {
-    return (role === 'server' ? SERVER_BASE : CLIENT_BASE) + slot;
+    return (role === 'grails' ? GRAILS_BASE : RSBUILD_BASE) + slot;
 }
 
 export function slotOf(port: number): number | null {
-    for (const base of [CLIENT_BASE, SERVER_BASE]) {
+    for (const base of [RSBUILD_BASE, GRAILS_BASE]) {
         if (port >= base && port < base + SLOTS) return port - base;
     }
     return null;
@@ -27,7 +27,7 @@ export function inRange(port: number): boolean {
 }
 
 export function roleOfPort(port: number): Role {
-    return port >= SERVER_BASE ? 'server' : 'client';
+    return port >= GRAILS_BASE ? 'grails' : 'rsbuild';
 }
 
 /**
@@ -44,7 +44,7 @@ export function pickSlot(opts: {
 }): number | null {
     const {current, previous, busy} = opts;
     if (current != null) return current;
-    const free = (n: number) => !busy.has(CLIENT_BASE + n) && !busy.has(SERVER_BASE + n);
+    const free = (n: number) => !busy.has(RSBUILD_BASE + n) && !busy.has(GRAILS_BASE + n);
     if (previous != null && previous >= 0 && previous < SLOTS && free(previous)) return previous;
     for (let n = 0; n < SLOTS; n++) {
         if (free(n)) return n;

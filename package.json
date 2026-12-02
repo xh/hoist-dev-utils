@@ -23,13 +23,12 @@
         "configureRsbuild.js",
         "configureVitest.d.ts",
         "configureVitest.js",
-        "dist/**/*",
         "lib/**/*",
         "static/**/*"
     ],
     "scripts": {
-        "build": "tsc",
-        "typecheck": "tsc --noEmit",
+        "build": "tsc -p packages/hoist-cli",
+        "typecheck": "tsc -p packages/hoist-cli --noEmit",
         "test": "node --test \"test/**/*.test.{js,mts}\"",
         "changelog": "node bin/xh-changelog.js"
     },
@@ -45,6 +44,7 @@
         "@types/react": "^19.3.3",
         "@types/react-dom": "^19.3.0",
         "@xh/eslint-config": "^8.2.0",
+        "@xh/hoist-cli": "workspace:*",
         "lodash": "^4.18.1",
         "remove-markdown": "~0.8.3",
         "sass-embedded": "^1.108.2",

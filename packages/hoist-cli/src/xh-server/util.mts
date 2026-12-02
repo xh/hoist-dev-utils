@@ -12,8 +12,9 @@ import path from 'node:path';
 export const IS_WIN = process.platform === 'win32';
 export const HOME = os.homedir();
 
-export type Role = 'client' | 'server';
-export const ROLES: readonly Role[] = ['client', 'server'];
+/** The two dev servers of a stack: the Rsbuild dev server and the Grails server. */
+export type Role = 'rsbuild' | 'grails';
+export const ROLES: readonly Role[] = ['rsbuild', 'grails'];
 export type Env = Record<string, string>;
 
 /** An error for the user: the CLI prints its message after `xh-server:` and exits 1. */

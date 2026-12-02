@@ -8,11 +8,9 @@
 
 /**
  * The local checkouts a repo builds against, for a project's own Node scripts. See the README
- * section "Local checkouts", and lib/checkouts.js for how they are resolved.
+ * section "Local checkouts". The code lives in @xh/hoist-cli.
  *
  *      import {checkoutPath} from '@xh/hoist-dev-utils/checkouts';
  *      const hoist = checkoutPath('@xh/hoist'); // null when Hoist comes from its release
  */
-const {RECORD_FILE, HOIST, HOIST_CORE, resolveCheckouts, checkoutPath} = require('./lib/checkouts');
-
-module.exports = {RECORD_FILE, HOIST, HOIST_CORE, resolveCheckouts, checkoutPath};
+module.exports = require('@xh/hoist-cli/lib/checkouts');

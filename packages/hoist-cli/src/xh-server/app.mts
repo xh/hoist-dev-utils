@@ -12,18 +12,19 @@ import {fail, isFile, readText, realpath, type Env} from './util.mts';
 export const CONFIG_FILE = 'xh-server.json';
 
 export interface AppConfig {
-    /** A throwaway login for agents. Its env holds the app's own settings for it. */
-    agentLogin?: {user: string; password: string; note?: string; env?: Env};
-    /** Variables for every server and client run. */
-    serverEnv?: Env;
-    clientEnv?: Env;
+    /**
+     * A throwaway login for agents, for `--agent-login`. grailsEnv holds the Grails settings that
+     * the login needs, such as a local database.
+     */
+    agentLogin?: {user: string; password: string; note?: string; grailsEnv?: Env};
 }
 
 export interface AgentLogin {
     user: string;
     password: string;
     note: string | null;
-    env: Env;
+    /** Every variable the login sets for Grails, the bootstrap admin included. */
+    grailsEnv: Env;
 }
 
 /** A Hoist app root: a Grails build.gradle beside a client-app on @xh/hoist. */
@@ -71,20 +72,38 @@ export function readAppConfig(root: string): AppConfig {
     } catch (e) {
         fail(`${file} is not valid JSON: ${(e as Error).message}`);
     }
-    if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) fail(`${file} must hold an object`);
-    for (const key of ['serverEnv', 'clientEnv']) checkEnvMap(cfg[key], `${file}: ${key}`);
-    if (cfg.agentLogin !== undefined) checkEnvMap(cfg.agentLogin?.env, `${file}: agentLogin.env`);
+    if (!isObject(cfg)) fail(`${file} must hold an object`);
+    checkKeys(cfg, ['agentLogin'], file);
+    if (cfg.agentLogin !== undefined) {
+        const login = cfg.agentLogin;
+        if (!isObject(login)) fail(`${file}: agentLogin must hold an object`);
+        checkKeys(login, ['user', 'password', 'note', 'grailsEnv'], `${file}: agentLogin`);
+        checkEnvMap(login.grailsEnv, `${file}: agentLogin.grailsEnv`);
+    }
     return cfg;
+}
+
+function isObject(v: unknown): v is Record<string, unknown> {
+    return !!v && typeof v === 'object' && !Array.isArray(v);
+}
+
+/** Fail on a key the file may not hold, so a misspelled or old setting is not silently ignored. */
+function checkKeys(obj: Record<string, unknown>, allowed: string[], where: string) {
+    const bad = Object.keys(obj).find(k => !allowed.includes(k));
+    if (bad) fail(`${where} holds "${bad}". It may hold only ${allowed.join(', ')}.`);
 }
 
 function checkEnvMap(env: unknown, where: string) {
     if (env === undefined) return;
-    const ok =
-        env &&
-        typeof env === 'object' &&
-        !Array.isArray(env) &&
-        Object.values(env).every(v => typeof v === 'string');
+    const ok = isObject(env) && Object.values(env).every(v => typeof v === 'string');
     if (!ok) fail(`${where} must map variable names to string values`);
+}
+
+/** The package manager a folder's lockfile names. */
+export function packageManager(dir: string): string {
+    if (isFile(path.join(dir, 'yarn.lock'))) return 'yarn';
+    if (isFile(path.join(dir, 'package-lock.json'))) return 'npm';
+    return 'pnpm';
 }
 
 /**
@@ -99,8 +118,8 @@ export function agentLoginInfo(root: string, app: string): AgentLogin | null {
         user: cfg.user,
         password: cfg.password,
         note: cfg.note ?? null,
-        env: {
-            ...cfg.env,
+        grailsEnv: {
+            ...cfg.grailsEnv,
             [pre + 'BOOTSTRAP_ADMIN_USER']: cfg.user,
             [pre + 'BOOTSTRAP_ADMIN_PASSWORD']: cfg.password
         }
@@ -111,7 +130,7 @@ export function checkAgentLogin(root: string, app: string): AgentLogin {
     return (
         agentLoginInfo(root, app) ??
         fail(
-            `no agent login set up for ${app}. Add agentLogin {user, password, note, env} to ` +
+            `no agent login set up for ${app}. Add agentLogin {user, password, note, grailsEnv} to ` +
                 path.join(root, CONFIG_FILE)
         )
     );

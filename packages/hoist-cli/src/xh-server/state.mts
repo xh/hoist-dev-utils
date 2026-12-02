@@ -9,6 +9,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {HOME, IS_WIN, readJson, type Env, type Role} from './util.mts';
 
+export interface Checkout {
+    id: string;
+    path: string;
+}
+
 /**
  * What xh-server knows about a server it started. One file per role in the stack's state folder,
  * beside the server's log. It stays after the server stops, so restart can keep its settings.
@@ -25,14 +30,15 @@ export interface RoleState {
     startedAt: string;
     /** Set when xh-server stops the server, while it shuts down and after. */
     stopRequestedAt?: string | null;
-    /** The checkout of hoist-react (client) or hoist-core (server) it runs against, or null. */
-    hoist: string | null;
-    /** Variables from --env (server) or --client-env (client). */
+    /**
+     * The local checkouts it started with, from xh-checkouts.local.json: npm packages for
+     * Rsbuild, Gradle builds for Grails.
+     */
+    checkouts: Checkout[];
+    /** Variables from --rsbuild-env or --grails-env. */
     env: Env;
-    /** Server: run with the app's agent login. */
+    /** Grails: run with the app's agent login. */
     agentLogin?: boolean;
-    /** Client: {name: checkout} of the packages it runs inline. */
-    packages?: Record<string, string>;
     /** Who started it, from --owner or XH_SERVER_OWNER, else the stack's last owner. */
     owner?: string | null;
 }
@@ -87,7 +93,7 @@ export function readRole(dir: string, role: Role): RoleState | null {
     if (!s || s.role !== role || typeof s.root !== 'string' || typeof s.port !== 'number') {
         return null;
     }
-    return {version: 1, ...s};
+    return {version: 1, checkouts: [], env: {}, ...s};
 }
 
 export function writeRole(dir: string, state: RoleState) {

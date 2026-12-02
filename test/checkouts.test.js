@@ -12,7 +12,14 @@ const assert = require('node:assert/strict'),
     path = require('node:path'),
     {after, describe, it} = require('node:test');
 
-const {resolveCheckouts, RECORD_FILE} = require('../lib/checkouts');
+const {
+    CHECKOUTS_FILE,
+    defaultCheckout,
+    idOf,
+    inspectCheckouts,
+    resolveCheckouts
+} = require('../packages/hoist-cli/lib/checkouts');
+const {run, readJsonc} = require('../packages/hoist-cli/lib/checkoutsCli');
 
 //------------------------
 // Fixtures - throwaway layouts under the OS temp dir.
@@ -21,193 +28,181 @@ const tmpRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'xh-checko
 after(() => fs.rmSync(tmpRoot, {recursive: true, force: true}));
 let count = 0;
 
-/** A dev folder with an app repo at `rel` and npm checkouts for the given names and folders. */
+/** A dev folder with an app repo at `rel`, and checkouts at the given folders: {folder: id}. */
 function makeDev(rel = 'app', checkouts = {}) {
     const dev = path.join(tmpRoot, `dev${++count}`),
         repo = path.join(dev, rel),
         client = path.join(repo, 'client-app');
     fs.mkdirSync(client, {recursive: true});
     fs.mkdirSync(path.join(repo, '.git'));
-    for (const [folder, name] of Object.entries(checkouts)) {
+    for (const [folder, id] of Object.entries(checkouts)) {
         const dir = path.join(dev, folder);
         fs.mkdirSync(dir, {recursive: true});
-        if (name.includes(':')) fs.writeFileSync(path.join(dir, 'settings.gradle'), '');
-        else fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({name}));
+        if (id.includes(':')) fs.writeFileSync(path.join(dir, 'settings.gradle'), '');
+        else fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({name: id}));
     }
     return {dev, repo, client};
 }
 
-const writeRecord = (repo, data) =>
-    fs.writeFileSync(path.join(repo, RECORD_FILE), JSON.stringify(data));
+const writeFile = (repo, data) =>
+    fs.writeFileSync(
+        path.join(repo, CHECKOUTS_FILE),
+        typeof data === 'string' ? data : JSON.stringify(data)
+    );
+const readFile = repo => JSON.parse(fs.readFileSync(path.join(repo, CHECKOUTS_FILE), 'utf8'));
 
-const summary = ret => ({
-    hoist: ret.hoist && [ret.hoist.path, ret.hoist.source],
-    packages: ret.packages.map(it => [it.id, it.path, it.source]),
-    gradle: ret.gradle.map(it => [it.id, it.path, it.source])
-});
+const cli = (argv, cwd) => {
+    const lines = [],
+        errors = [],
+        error = console.error;
+    console.error = msg => errors.push(msg);
+    try {
+        const code = run(argv, {cwd, env: {}, out: l => lines.push(l)});
+        return {code, text: lines.join('\n'), err: errors.join('\n')};
+    } finally {
+        console.error = error;
+    }
+};
 
 describe('resolveCheckouts', () => {
-    it('runs nothing inline with no record, project config or environment', () => {
+    it('finds nothing without a checkouts file', () => {
         const {client} = makeDev('app', {'hoist-react': '@xh/hoist'});
-        assert.deepEqual(summary(resolveCheckouts({start: client, env: {}})), {
-            hoist: null,
-            packages: [],
-            gradle: []
-        });
+        const ret = resolveCheckouts({start: client, env: {}});
+        assert.deepEqual([ret.file, ret.hoist, ret.packages, ret.gradle], [null, null, [], []]);
     });
 
-    it('takes every listed entry from the record at the repo root, relative to it', () => {
+    it('reads each entry from the file at the repo root, relative to it', () => {
         const {dev, repo, client} = makeDev('app', {
             'hoist-react-worktrees/x': '@xh/hoist',
             kit: '@xh/hoist-chat-kit',
             'hoist-core': 'io.xh:hoist-core'
         });
-        writeRecord(repo, {
+        writeFile(repo, {
             '@xh/hoist': '../hoist-react-worktrees/x',
             '@xh/hoist-chat-kit': path.join(dev, 'kit'),
-            'io.xh:hoist-core': '../hoist-core',
-            '@xh/parked': null
-        });
-        const ret = resolveCheckouts({start: client, env: {}});
-        assert.equal(ret.file, path.join(repo, RECORD_FILE));
-        assert.deepEqual(summary(ret), {
-            hoist: [path.join(dev, 'hoist-react-worktrees/x'), 'record'],
-            packages: [['@xh/hoist-chat-kit', path.join(dev, 'kit'), 'record']],
-            gradle: [['io.xh:hoist-core', path.join(dev, 'hoist-core'), 'record']]
-        });
-        assert.deepEqual(ret.parked, ['@xh/parked']);
-    });
-
-    it('adds the packages project config requires, with the record path winning', () => {
-        const {dev, repo, client} = makeDev('app', {
-            'hoist-blueprints/blueprints': '@xh/hoist-blueprints',
-            'bp-worktree': '@xh/hoist-blueprints',
-            'hoist-chat-kit': '@xh/hoist-chat-kit'
-        });
-        writeRecord(repo, {'@xh/hoist-blueprints': '../bp-worktree'});
-        const ret = resolveCheckouts({
-            start: client,
-            packages: [
-                {name: '@xh/hoist-blueprints', path: path.join(dev, 'hoist-blueprints/blueprints')},
-                {name: '@xh/hoist-chat-kit', path: null}
-            ],
-            env: {}
-        });
-        assert.deepEqual(summary(ret).packages, [
-            ['@xh/hoist-blueprints', path.join(dev, 'bp-worktree'), 'record'],
-            ['@xh/hoist-chat-kit', path.join(dev, 'hoist-chat-kit'), 'sibling']
-        ]);
-    });
-
-    it('lets the environment override and switch entries', () => {
-        const {dev, repo, client} = makeDev('app', {
-            'hoist-react': '@xh/hoist',
-            'other-hoist': '@xh/hoist',
-            'hoist-chat-kit': '@xh/hoist-chat-kit',
-            'hoist-core': 'io.xh:hoist-core'
-        });
-        writeRecord(repo, {
-            '@xh/hoist-chat-kit': '../hoist-chat-kit',
             'io.xh:hoist-core': '../hoist-core'
         });
-        const at = env => summary(resolveCheckouts({start: client, env}));
-
-        assert.deepEqual(at({XH_INLINE_HOIST: 'true'}).hoist, [
-            path.join(dev, 'hoist-react'),
-            'sibling'
+        const ret = resolveCheckouts({start: client, env: {}});
+        assert.equal(ret.file, path.join(repo, CHECKOUTS_FILE));
+        assert.deepEqual(ret.hoist, {
+            id: '@xh/hoist',
+            path: path.join(dev, 'hoist-react-worktrees/x')
+        });
+        assert.deepEqual(ret.packages, [{id: '@xh/hoist-chat-kit', path: path.join(dev, 'kit')}]);
+        assert.deepEqual(ret.gradle, [
+            {id: 'io.xh:hoist-core', path: path.join(dev, 'hoist-core')}
         ]);
-        assert.deepEqual(at({XH_HOIST_REACT_PATH: path.join(dev, 'other-hoist')}).hoist, [
-            path.join(dev, 'other-hoist'),
-            'XH_HOIST_REACT_PATH'
-        ]);
-        assert.equal(
-            at({XH_HOIST_REACT_PATH: path.join(dev, 'other-hoist'), XH_INLINE_HOIST: 'false'})
-                .hoist,
-            null
-        );
-        assert.deepEqual(at({XH_INLINE_PACKAGES: 'false'}).packages, []);
-        assert.deepEqual(at({XH_INLINE_HOIST_CORE: 'false'}).gradle, []);
-        assert.deepEqual(at({XH_CHECKOUTS: 'off'}), {hoist: null, packages: [], gradle: []});
     });
 
-    it('pairs a worktree with a same-named library worktree, else warns', () => {
-        const {dev, client} = makeDev('app-worktrees/feat', {
-            'hoist-react': '@xh/hoist',
-            'hoist-chat-kit-worktrees/feat': '@xh/hoist-chat-kit'
-        });
-        const ret = resolveCheckouts({
-            start: client,
-            inlineHoist: true,
-            packages: [{name: '@xh/hoist-chat-kit', path: null}],
-            env: {}
-        });
-        assert.deepEqual(summary(ret), {
-            hoist: [path.join(dev, 'hoist-react'), 'sibling'],
-            packages: [
-                [
-                    '@xh/hoist-chat-kit',
-                    path.join(dev, 'hoist-chat-kit-worktrees/feat'),
-                    'paired worktree'
-                ]
-            ],
-            gradle: []
-        });
-        assert.equal(ret.warnings.length, 1);
-        assert.match(
-            ret.warnings[0],
-            /^@xh\/hoist: .* is a worktree, but this uses the main checkout/
-        );
+    it('ignores the file with XH_CHECKOUTS=off', () => {
+        const {repo, client} = makeDev('app', {'hoist-react': '@xh/hoist'});
+        writeFile(repo, {'@xh/hoist': '../hoist-react'});
+        const ret = resolveCheckouts({start: client, env: {XH_CHECKOUTS: 'off'}});
+        assert.deepEqual([ret.file, ret.off, ret.hoist], [null, true, null]);
     });
 
-    it('fails fast on a bad record or a checkout that is missing or holds another package', () => {
-        const {dev, repo, client} = makeDev('app', {kit: '@xh/other'});
+    it('fails fast on a bad file or entry, with one line that names the fix', () => {
+        const {repo, client} = makeDev('app', {kit: '@xh/other', gradle: 'io.xh:x'});
         const fails = (data, re) => {
-            fs.writeFileSync(
-                path.join(repo, RECORD_FILE),
-                typeof data === 'string' ? data : JSON.stringify(data)
-            );
+            writeFile(repo, data);
             assert.throws(
                 () => resolveCheckouts({start: client, env: {}}),
-                e => re.test(e)
+                e => re.test(e) && !e.includes('\n')
             );
         };
         fails('{oops', /is not valid JSON/);
         fails([], /must hold an object/);
-        fails({'Not A Name': '../x'}, /not a package name/);
-        fails({'@xh/hoist-chat-kit': 3}, /must map to a path, or to null/);
-        fails({'@xh/hoist-chat-kit': '../nope'}, /in .* points at .*nope, which does not exist/);
+        fails({'Not A Name': '../x'}, /is not an npm package or a Gradle group:name/);
+        fails({'@xh/kit': null}, /maps "@xh\/kit" to null, which is not a path/);
+        fails({'@xh/kit': '../nope'}, /nope does not exist. Fix it in .*, or run xh-checkouts/);
         fails({'@xh/hoist-chat-kit': '../kit'}, /holds "@xh\/other" instead/);
         fails({'io.xh:hoist-core': '../kit'}, /holds no Gradle build/);
-        fs.rmSync(path.join(repo, RECORD_FILE));
-        assert.throws(
-            () => resolveCheckouts({start: client, inlineHoist: true, env: {}}),
-            e => /@xh\/hoist found no checkout at .*hoist-react. Clone it there/.test(e)
+    });
+
+    it('reports problems without throwing, for status', () => {
+        const {repo, client} = makeDev('app', {'hoist-react': '@xh/hoist'});
+        writeFile(repo, {'@xh/hoist': '../hoist-react', '@xh/kit': '../nope'});
+        const ret = inspectCheckouts({start: client, env: {}});
+        assert.equal(ret.problem, null);
+        assert.deepEqual(
+            ret.entries.map(it => [it.id, !!it.problem]),
+            [
+                ['@xh/hoist', false],
+                ['@xh/kit', true]
+            ]
         );
-        assert.throws(
-            () => resolveCheckouts({start: client, env: {XH_HOIST_REACT_PATH: 'relative/path'}}),
-            e => /must hold absolute paths/.test(e)
+    });
+});
+
+describe('defaultCheckout and idOf', () => {
+    it('pairs a worktree with a same-named library worktree, else takes the sibling', () => {
+        const {dev, repo} = makeDev('app-worktrees/feat', {
+            'hoist-react-worktrees/feat': '@xh/hoist'
+        });
+        const at = id => defaultCheckout(repo, id);
+        assert.equal(at('@xh/hoist'), path.join(dev, 'hoist-react-worktrees/feat'));
+        assert.equal(at('io.xh:hoist-core'), path.join(dev, 'hoist-core'));
+        assert.equal(
+            defaultCheckout(path.join(dev, 'main'), '@xh/hoist-chat-kit'),
+            path.join(dev, 'hoist-chat-kit')
         );
-        assert.ok(dev);
+    });
+
+    it('maps the short names, and rejects what is not an id', () => {
+        assert.equal(idOf('hoist-react'), '@xh/hoist');
+        assert.equal(idOf('hoist-core'), 'io.xh:hoist-core');
+        assert.equal(idOf('@acme/hoist-ext'), '@acme/hoist-ext');
+        assert.equal(idOf('com.acme:acme-core'), 'com.acme:acme-core');
+        assert.throws(() => idOf('Not An Id'), /is not a package id/);
     });
 });
 
 describe('xh-checkouts', () => {
-    const {run, readJsonc} = require('../lib/checkoutsCli');
-    const cli = (argv, cwd, env = {}) => {
-        const lines = [];
-        const code = run(argv, {cwd, env, out: l => lines.push(l)});
-        return {code, text: lines.join('\n')};
-    };
+    it('sets and removes checkouts, from any folder with --dir', () => {
+        const {dev, repo, client} = makeDev('app', {
+            'hoist-react': '@xh/hoist',
+            'hoist-core': 'io.xh:hoist-core',
+            kit: '@acme/kit'
+        });
+        assert.equal(cli(['set', 'hoist-react', '--dir', client], tmpRoot).code, 0);
+        assert.equal(cli(['set', '--dir', repo, 'hoist-core'], tmpRoot).code, 0);
+        assert.equal(cli(['set', '@acme/kit', path.join(dev, 'kit')], client).code, 0);
+        assert.deepEqual(readFile(repo), {
+            '@xh/hoist': '../hoist-react',
+            'io.xh:hoist-core': '../hoist-core',
+            '@acme/kit': '../kit'
+        });
 
-    it('shows each checkout and where it came from', () => {
-        const {dev, repo, client} = makeDev('app', {'hoist-react': '@xh/hoist'});
-        assert.match(cli(['show'], client).text, /Record: none[\s\S]*No local checkouts/);
-        writeRecord(repo, {'@xh/hoist': '../hoist-react', '@xh/kit': null});
-        const {text} = cli(['show'], client);
-        assert.match(text, new RegExp(`@xh/hoist  ${path.join(dev, 'hoist-react')}  \\(record\\)`));
-        assert.match(text, /@xh\/kit {2}parked/);
-        assert.equal(cli(['path', '@xh/hoist'], client).text, path.join(dev, 'hoist-react'));
-        assert.equal(cli(['path', '@xh/other'], client).code, 1);
+        assert.equal(cli(['remove', 'hoist-core'], client).code, 0);
+        assert.equal(cli(['remove', 'hoist-core'], client).code, 0, 'removing twice is fine');
+        assert.deepEqual(Object.keys(readFile(repo)), ['@xh/hoist', '@acme/kit']);
+        cli(['remove', 'hoist-react'], client);
+        cli(['remove', '@acme/kit'], client);
+        assert.ok(!fs.existsSync(path.join(repo, CHECKOUTS_FILE)), 'an empty file is deleted');
+    });
+
+    it('refuses a set it cannot resolve, with one line on stderr', () => {
+        const {client} = makeDev('app', {other: '@xh/other'});
+        for (const argv of [
+            ['set', 'hoist-react'],
+            ['set', '@xh/hoist-chat-kit', '../../other'],
+            ['set', 'Bad Id'],
+            ['set']
+        ]) {
+            const {code, err} = cli(argv, client);
+            assert.equal(code, 1, argv.join(' '));
+            assert.match(err, /^xh-checkouts: [^\n]+$/);
+        }
+    });
+
+    it('shows each checkout and its branch', () => {
+        const {repo, client} = makeDev('app', {'hoist-react': '@xh/hoist'});
+        assert.match(cli(['show'], client).text, /No xh-checkouts.local.json in .*\nEvery package/);
+        writeFile(repo, {'@xh/hoist': '../hoist-react', '@xh/kit': '../nope'});
+        const {code, text} = cli(['show'], client);
+        assert.equal(code, 1);
+        assert.match(text, /@xh\/hoist {2}.*hoist-react @ /);
+        assert.match(text, /\n {2}@xh\/kit: .*nope does not exist/);
     });
 
     it('writes a tsconfig that extends the project and maps each checkout', () => {
@@ -222,8 +217,8 @@ describe('xh-checkouts', () => {
     "references": [{"path": "./node_modules/@xh/hoist"}, {"path": "./other"}]
 }`
         );
-        writeRecord(repo, {'@xh/hoist': '../hoist-react'});
-        assert.equal(cli(['tsconfig'], client).code, 0);
+        writeFile(repo, {'@xh/hoist': '../hoist-react'});
+        assert.equal(cli(['tsconfig', '--dir', client], tmpRoot).code, 0);
         const out = fs.readFileSync(path.join(client, 'tsconfig.local.json'), 'utf8');
         assert.match(out, /^\/\/ Generated by xh-checkouts/);
         assert.deepEqual(readJsonc(path.join(client, 'tsconfig.local.json')), {
@@ -239,10 +234,10 @@ describe('xh-checkouts', () => {
         });
     });
 
-    it('reports errors without a stack', () => {
-        const {repo, client} = makeDev('app');
-        writeRecord(repo, {'@xh/hoist': '../nope'});
-        assert.equal(cli(['show'], client).code, 1);
+    it('reports an unknown command or argument as an error', () => {
+        const {client} = makeDev('app');
         assert.equal(cli(['nope'], client).code, 1);
+        assert.equal(cli(['show', 'extra'], client).code, 1);
+        assert.equal(cli(['--help'], client).code, 0);
     });
 });

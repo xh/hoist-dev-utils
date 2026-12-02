@@ -118,13 +118,13 @@ export function listeners(): Map<number, Listener[]> | null {
 }
 
 /**
- * Whether a listener's command fits the role: Java for the server, the Rsbuild or webpack dev
- * server for the client. Keeps other processes on a dev port, such as a LAN proxy, out of
- * status and stop. Without a command line to check, assume it fits.
+ * Whether a listener's command fits the role: Java for Grails, the Rsbuild or webpack dev server
+ * for Rsbuild. Keeps other processes on a dev port, such as a LAN proxy, out of status and stop.
+ * Without a command line to check, assume it fits.
  */
 export function fitsRole(role: Role, cmd: string | null): boolean {
     if (cmd === null) return true;
-    if (role === 'server') return /(^|[\\/])java(\.exe)?(\s|$)/.test(cmd);
+    if (role === 'grails') return /(^|[\\/])java(\.exe)?(\s|$)/.test(cmd);
     return /rsbuild|webpack/.test(cmd);
 }
 
@@ -157,8 +157,8 @@ export function procCwd(pid: number): string | null {
 }
 
 /**
- * Whether a server is up on any of the hosts. The server answers /xh/ping. The client is up once
- * it answers any request.
+ * Whether a server is up on any of the hosts. Grails answers /xh/ping. Rsbuild is up once it
+ * answers any request.
  */
 export async function isUp(role: Role, port: number, hosts = ['localhost']): Promise<boolean> {
     for (const host of new Set(hosts.length ? hosts : ['localhost'])) {
@@ -168,10 +168,10 @@ export async function isUp(role: Role, port: number, hosts = ['localhost']): Pro
 }
 
 async function isUpOn(role: Role, port: number, host: string): Promise<boolean> {
-    const url = `http://${host}:${port}/` + (role === 'server' ? 'xh/ping' : '');
+    const url = `http://${host}:${port}/` + (role === 'grails' ? 'xh/ping' : '');
     try {
         const res = await fetch(url, {signal: AbortSignal.timeout(1500), redirect: 'manual'});
-        if (role === 'client') return true;
+        if (role === 'rsbuild') return true;
         const body: any = await res.json().catch(() => null);
         return !!body?.success;
     } catch {
@@ -210,16 +210,9 @@ function isRunnerNoise(key: string): boolean {
 
 /**
  * Start a server's steps in a detached runner, with its output in the role's log. The runner
- * leads a new process group and outlives this process. drop: variables of this process to leave
- * out. Returns the runner's pid.
+ * leads a new process group and outlives this process. Returns the runner's pid.
  */
-export function startRunner(
-    dir: string,
-    role: Role,
-    steps: Step[],
-    env: Env,
-    drop: string[] = []
-): number {
+export function startRunner(dir: string, role: Role, steps: Step[], env: Env): number {
     fs.mkdirSync(dir, {recursive: true});
     const log = files.log(dir, role);
     if (fs.existsSync(log)) fs.renameSync(log, files.prevLog(dir, role));
@@ -229,7 +222,7 @@ export function startRunner(
     writeJsonAtomic(specFile, spec);
 
     const baseEnv = Object.fromEntries(
-        Object.entries(process.env).filter(([k]) => !isRunnerNoise(k) && !drop.includes(k))
+        Object.entries(process.env).filter(([k]) => !isRunnerNoise(k))
     ) as Env;
     const self = fileURLToPath(import.meta.url);
     const runner = path.join(path.dirname(self), 'runner' + path.extname(self));

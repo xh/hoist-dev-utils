@@ -13,7 +13,6 @@ const assert = require('node:assert/strict'),
     {after, describe, it} = require('node:test');
 
 const {
-    parseInlinePackages,
     planInlinePackages,
     replacedAppAliases,
     withInlineCacheDigest
@@ -76,10 +75,20 @@ function makeWorkspace({
     return {ws, appRoot, hoistInstalled, hoistCheckout, dirs};
 }
 
+/** Specs as the checkouts file gives them: `name` for the sibling checkout, or `name=/abs/path`. */
+const specsOf = (w, names) =>
+    names
+        .split(',')
+        .filter(Boolean)
+        .map(entry => {
+            const [name, p] = entry.split('=');
+            return {name, path: p ?? path.join(w.ws, name.split('/').pop())};
+        });
+
 const plan = (w, names, {inlineHoist = false, extraSingletons} = {}) =>
     planInlinePackages({
         appRoot: w.appRoot,
-        specs: parseInlinePackages(names),
+        specs: specsOf(w, names),
         hoistPath: inlineHoist ? w.hoistCheckout : w.hoistInstalled,
         inlineHoist,
         extraSingletons
@@ -95,37 +104,6 @@ const KIT = {
 //------------------------
 // Specs
 //------------------------
-describe('parseInlinePackages', () => {
-    it('reads names and name=path pairs from a comma-separated string, trimming blanks', () => {
-        assert.deepEqual(parseInlinePackages(' @xh/hoist-chat-kit , acme-hoist=/w/acme ,'), [
-            {name: '@xh/hoist-chat-kit', path: null},
-            {name: 'acme-hoist', path: '/w/acme'}
-        ]);
-    });
-
-    it('reads an array, and splits a path at the first "=" only', () => {
-        assert.deepEqual(parseInlinePackages(['a', '@x/b=/p/q=r']), [
-            {name: 'a', path: null},
-            {name: '@x/b', path: '/p/q=r'}
-        ]);
-    });
-
-    it("reads nothing from an unset, empty or false value, 'false' included", () => {
-        [undefined, null, '', false, 'false', [], ' , '].forEach(v =>
-            assert.deepEqual(parseInlinePackages(v), [])
-        );
-    });
-
-    it('rejects @xh/hoist, relative paths, repeats, blank names and non-strings', () => {
-        assert.throws(() => parseInlinePackages('@xh/hoist'), /use inlineHoist/);
-        assert.throws(() => parseInlinePackages('a=../a'), /must be absolute - found "..\/a"/);
-        assert.throws(() => parseInlinePackages('a,a=/x'), /lists a more than once/);
-        assert.throws(() => parseInlinePackages('=/x'), /has no package name/);
-        assert.throws(() => parseInlinePackages('a= '), /entry "a=" has an empty path/);
-        assert.throws(() => parseInlinePackages([true]), /takes package names/);
-    });
-});
-
 describe('planInlinePackages', () => {
     describe('locating checkouts', () => {
         it('plans nothing when nothing is inline', () => {
@@ -169,14 +147,8 @@ describe('planInlinePackages', () => {
             assert.equal(kit.path, w.dirs['@xh/hoist-chat-kit']);
         });
 
-        it('fails fast on a missing checkout, naming where it looked and the override', () => {
+        it('fails fast on a missing checkout', () => {
             const w = makeWorkspace();
-            assert.throws(
-                () => plan(w, '@xh/hoist-chat-kit'),
-                e =>
-                    e.includes(`no checkout at ${path.join(w.ws, 'hoist-chat-kit')}`) &&
-                    e.includes('"@xh/hoist-chat-kit=/abs/path" in XH_INLINE_PACKAGES')
-            );
             assert.throws(
                 () => plan(w, '@xh/hoist-chat-kit=/no/such/dir'),
                 /points at \/no\/such\/dir, which holds no package.json/
@@ -189,7 +161,7 @@ describe('planInlinePackages', () => {
             fs.rmSync(path.join(w.dirs['acme-hoist'], 'node_modules'), {recursive: true});
             assert.throws(
                 () => plan(w, '@xh/hoist-chat-kit'),
-                e => e.includes('has no node_modules') && e.includes('`pnpm install`')
+                e => e.includes('has no node_modules') && e.includes('`xh-checkouts install`')
             );
             // No dependencies of its own, nothing to install.
             assert.equal(plan(w, 'acme-hoist').packages.length, 1);

@@ -7,4 +7,5 @@
  */
 'use strict';
 
-process.exitCode = require('../lib/checkoutsCli').run(process.argv.slice(2));
+// xh-checkouts lives in @xh/hoist-cli. This bin puts it in an app's node_modules/.bin as well.
+require('@xh/hoist-cli/bin/xh-checkouts.js');

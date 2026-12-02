@@ -58,20 +58,6 @@ declare namespace configureRsbuild {
          * which the dev server proxies to the Grails backend at `devHost:devGrailsPort`.
          */
         baseUrl?: string;
-        /**
-         * True to use a local hoist-react checkout in place of the installed package - a sibling
-         * at `../../hoist-react`, or the absolute path in the `XH_HOIST_REACT_PATH` environment
-         * variable. Dev-mode only for the build.
-         */
-        inlineHoist?: boolean;
-        /**
-         * Companion packages to run from a local checkout, as inlineHoist does for hoist-react -
-         * each `name` (a sibling checkout at `../../<name without scope>`) or `name=/abs/path`. A
-         * comma-separated string is also accepted. Set by the `XH_INLINE_PACKAGES` environment
-         * variable. Peers of an inline package, `@xh/hoist` and React resolve to one copy shared
-         * with the app. Dev-mode only for the build.
-         */
-        inlinePackages?: string | string[];
         /** Additional paths to transpile with the settings used for app and hoist-react code. */
         extraIncludePaths?: string[];
         /** Paths to exclude from transpiling, e.g. a local package's nested node_modules. */
@@ -81,8 +67,8 @@ declare namespace configureRsbuild {
         /** @deprecated renamed to `extraExcludePaths`. */
         babelExcludePaths?: string[];
         /**
-         * Module aliases. When inlineHoist=true, an alias from `@xh/hoist` to the checkout is
-         * added.
+         * Module aliases. When hoist-react comes from a local checkout, an alias from `@xh/hoist`
+         * to it is added.
          */
         resolveAliases?: Record<string, string | string[] | false>;
         /**
