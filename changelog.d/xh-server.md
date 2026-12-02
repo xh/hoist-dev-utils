@@ -23,3 +23,8 @@
 
 * `@xh/hoist-cli` lives in `packages/hoist-cli` and publishes with dev-utils at the same version.
   Its xh-server is TypeScript, compiled to `dist/` by `pnpm build` before publishing.
+
+### 🐞 Bug Fixes
+
+* Inline unit tests no longer fail with "Maximum call stack size exceeded" when hoist-react's
+  checkout supplies a shared package the app does not install, such as `@codemirror/state`.

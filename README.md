@@ -253,8 +253,9 @@ Rsbuild compiles TypeScript from any directory, `node_modules` included. An inst
 package that ships only TypeScript therefore needs no `extraIncludePaths` entry. Add one only for a
 package that also ships plain `.js` source.
 
-For a project's own Node scripts, `@xh/hoist-dev-utils/checkouts` exports `checkoutPath(id)`, which
-returns the checkout's path, or null for an installed package.
+For a project's own Node scripts, `@xh/hoist-dev-utils/checkouts.js` exports `checkoutPath(id)`.
+It returns the checkout's path, or null for an installed package. Keep the `.js` in the import: an
+ES module needs the full file name, as the package has no `exports` map.
 
 ## Unit tests with Vitest
 

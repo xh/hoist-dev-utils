@@ -73,7 +73,7 @@ Two config modules over a small shared core:
     its fields stable.
 - **`bin/xh-server.mjs`**, **`bin/xh-checkouts.js`** and **`checkouts.js`** - thin re-exports of
   `@xh/hoist-cli`, so each app has the commands in `node_modules/.bin` and can import
-  `@xh/hoist-dev-utils/checkouts`.
+  `@xh/hoist-dev-utils/checkouts.js`.
 
 Key behaviors:
 - Accepts ~30 env parameters from the app's `rsbuild.config.mjs`, with build-time overrides as
