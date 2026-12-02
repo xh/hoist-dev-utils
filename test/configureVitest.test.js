@@ -70,6 +70,12 @@ function useCheckouts(root, checkouts) {
 
 const plugin = (config, name) => config.plugins.find(it => it.name === name);
 
+/** What the xh-shared-copies plugin asks Vite to resolve for an import, or null if nothing. */
+function resolveShared(config, source) {
+    const ctx = {resolve: (source, importer, options) => ({source, importer, options})};
+    return plugin(config, 'xh-shared-copies').resolveId.call(ctx, source, '/app/src/a.ts', {});
+}
+
 // Keep the env vars the preset sets from leaking between tests.
 const ENV_KEYS = ['TZ', 'XH_CHECKOUTS', 'XH_VITEST_PRESET_VERSION', 'XH_VITEST_INLINE_HOIST_CFG'];
 let savedEnv, warnings;
@@ -378,7 +384,7 @@ describe('configureVitest', () => {
             ]);
         });
 
-        it("resolves a peer the app lacks from Hoist's copy, by alias and in the Node hook", () => {
+        it("resolves a peer the app lacks from Hoist's copy, by name and in the Node hook", async () => {
             const root = makeApp({deps: [['react']]}),
                 hoistDir = path.join(root, 'node_modules', '@xh', 'hoist'),
                 mobx = path.join(hoistDir, 'node_modules', 'mobx');
@@ -386,13 +392,42 @@ describe('configureVitest', () => {
             makeKit(root, {peerDependencies: {'@xh/hoist': '*', mobx: '^6'}});
             useCheckouts(root, KIT);
 
-            const {resolve} = configureVitest({appCode: 'x', root});
-            assert.ok(resolve.alias.some(it => it.find === 'mobx' && it.replacement === mobx));
-            assert.ok(!resolve.dedupe.includes('mobx'));
+            const config = configureVitest({appCode: 'x', root});
+            assert.ok(!config.resolve.alias.some(it => it.find === 'mobx'));
+            assert.ok(!config.resolve.dedupe.includes('mobx'));
+            assert.deepEqual(await resolveShared(config, 'mobx'), {
+                source: 'mobx',
+                importer: path.join(mobx, 'package.json'),
+                options: {skipSelf: true}
+            });
             assert.deepEqual(JSON.parse(process.env.XH_VITEST_INLINE_HOIST_CFG).singletons.at(-1), {
                 name: 'mobx',
                 from: hoistDir
             });
+        });
+
+        // A directory alias is a path import, which skips `exports` - Vite loaded CodeMirror's
+        // CommonJS `main` for inline Hoist, and Node its ESM build for @codemirror/commands.
+        it("resolves a shared dependency from Hoist's copy by name, not by a directory alias", async () => {
+            const root = makeApp({checkout: {version: '92.0.0-SNAPSHOT'}, deps: [['react']]}),
+                checkout = path.resolve(root, '../../hoist-react'),
+                state = path.join(checkout, 'node_modules', '@codemirror', 'state');
+            writePkg(state, {
+                name: '@codemirror/state',
+                main: 'dist/index.cjs',
+                exports: {import: './dist/index.js', require: './dist/index.cjs'}
+            });
+            useCheckouts(root, {'@xh/hoist': '../hoist-react'});
+
+            const config = configureVitest({appCode: 'x', root});
+            assert.ok(!config.resolve.alias.some(it => it.find === '@codemirror/state'));
+            assert.deepEqual(await resolveShared(config, '@codemirror/state/sub'), {
+                source: '@codemirror/state/sub',
+                importer: path.join(state, 'package.json'),
+                options: {skipSelf: true}
+            });
+            assert.equal(await resolveShared(config, '@codemirror/stateful'), null);
+            assert.equal(await resolveShared(config, 'react'), null);
         });
 
         it('warns on a peer range the app misses, and ignores the file for selfHost', () => {

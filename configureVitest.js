@@ -171,11 +171,13 @@ function createConfig(env) {
         .filter(it => it.source === 'app' && it.name !== '@xh/hoist')
         .map(it => it.name);
 
-    // Aliases for the inline packages and for a peer taken from Hoist's own copy, which the app
-    // does not install - `dedupe` resolves from the root only.
+    // Aliases for the inline packages. A shared package taken from Hoist's own copy, which the app
+    // does not install, goes to the xh-shared-copies plugin instead - `dedupe` resolves from the
+    // root only.
     const inlineAliases = inlinePlan.shared
-        .filter(it => it.name !== '@xh/hoist' && it.source !== 'app')
-        .map(it => ({find: it.name, replacement: it.dir}));
+            .filter(it => it.name !== '@xh/hoist' && it.source === 'inline')
+            .map(it => ({find: it.name, replacement: it.dir})),
+        hoistCopies = inlinePlan.shared.filter(it => it.source === 'hoist');
 
     // Pass the Node hook its settings through a private variable. Reusing XH_INLINE_HOIST would
     // leave inline mode on for the rest of a watch session.
@@ -213,6 +215,7 @@ function createConfig(env) {
                 ],
                 swcOptions: env.swcOptions || {}
             }),
+            xhSharedCopiesPlugin(hoistCopies),
             xhAppChangelogPlugin(),
             xhSkipStylesPlugin(),
             xhMarkdownPlugin(),
@@ -355,6 +358,30 @@ function xhSwcPlugin({includePaths, excludePaths, swcOptions}) {
             }
             const out = await rspack.experiments.swc.transform(code, optionsFor(file));
             return {code: out.code, map: out.map ? JSON.parse(out.map) : null};
+        }
+    };
+}
+
+/**
+ * Inline mode: resolve each shared package taken from Hoist's own copy by its name, as if that copy
+ * imported it. Vite then reads the package's `exports` and loads the build Node loads. An alias to
+ * the package's directory would be a path import, which skips `exports`. For a package that ships
+ * both formats, such as CodeMirror's, Vite took the CommonJS `main` while Node loaded the ESM build
+ * for the dependencies Vitest externalizes - two instances.
+ */
+function xhSharedCopiesPlugin(copies) {
+    const targets = copies.map(({name, dir}) => ({
+        re: new RegExp(`^${_.escapeRegExp(name)}(?:/|$)`),
+        importer: path.join(dir, 'package.json')
+    }));
+    return {
+        name: 'xh-shared-copies',
+        enforce: 'pre',
+        resolveId(source, importer, options) {
+            const target = targets.find(it => it.re.test(source));
+            return target
+                ? this.resolve(source, target.importer, {...options, skipSelf: true})
+                : null;
         }
     };
 }

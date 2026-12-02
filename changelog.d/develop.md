@@ -13,7 +13,7 @@
 * Fixed a duplicate CodeMirror in inline-Hoist builds. An app's own CodeMirror extension, such as
   `@codemirror/autocomplete`, loaded a second `@codemirror/state` from the app's node_modules.
   Inline mode now shares `@codemirror/state`, `view` and `language` as one copy - the app's when it
-  installs one, else Hoist's.
+  installs one, else Hoist's. Inline unit tests load the same one copy.
 
 ### 📚 Libraries
 
