@@ -147,6 +147,13 @@ function createConfig(env) {
     if (!selfHost && !inlineHoist) checkVitestMajor(root, hoistPath);
     warnIgnoredOptions(env);
     inlinePlan.warnings.forEach(warn);
+    // As the build banner does, say when tests run against local checkouts, and which.
+    if (checkouts?.file) {
+        const ids = [checkouts.hoist, ...checkouts.packages].filter(Boolean).map(it => it.id);
+        console.log(
+            `📍  Local checkouts from ${checkouts.file}: ${ids.join(', ') || 'no npm packages'}`
+        );
+    }
 
     // As in the build, the shared copies win over an app alias for the same package.
     const replacedAliases = replacedAppAliases(env.resolveAliases, inlinePlan.shared);

@@ -281,6 +281,19 @@ describe('configureVitest', () => {
             assert.doesNotThrow(() => configureVitest({appCode: 'x', root}));
         });
 
+        it('logs the checkouts file and its packages, and nothing without one', () => {
+            const root = makeApp({checkout: {version: '89.0.0'}}),
+                logs = [];
+            mock.method(console, 'log', msg => logs.push(msg));
+            configureVitest({appCode: 'x', root});
+            assert.deepEqual(logs, []);
+            useCheckouts(root, {'@xh/hoist': '../hoist-react'});
+            configureVitest({appCode: 'x', root});
+            assert.deepEqual(logs, [
+                `📍  Local checkouts from ${path.resolve(root, '..', 'xh-checkouts.local.json')}: @xh/hoist`
+            ]);
+        });
+
         it('clears the hook settings on a later run with the file switched off', () => {
             const root = makeApp({checkout: {version: '89.0.0'}});
             useCheckouts(root, {'@xh/hoist': '../hoist-react'});
