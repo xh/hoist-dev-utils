@@ -8,6 +8,7 @@ import path from 'node:path';
 import {findRoot} from './app.mts';
 import {HELP, parseArgs, plan} from './args.mts';
 import {logs, restart, start, status, stop, wait} from './commands.mts';
+import {scan} from './scan.mts';
 import {fail, XhServerError, type Role} from './util.mts';
 
 /** Run xh-server with the given arguments. Returns the exit code. */
@@ -20,7 +21,7 @@ export async function main(argv: string[]): Promise<number> {
         }
         const cwd = process.cwd();
         const dir = path.resolve(cwd, a.dir ?? '.');
-        const root = findRoot(dir);
+        const root = findRoot(dir) ?? (await orphanRoot(dir));
         if (a.command === 'status') {
             await status(root, a.all, a.json);
             return 0;
@@ -28,6 +29,9 @@ export async function main(argv: string[]): Promise<number> {
         if (!root)
             fail(`${dir} is not inside a Hoist app (build.gradle + client-app on @xh/hoist)`);
         const p = plan(a);
+        if ((a.command === 'start' || a.command === 'restart') && !findRoot(root)) {
+            fail(`${root} is gone: stop its servers, then start them from the app's folder`);
+        }
         switch (a.command) {
             case 'start':
                 await start(root, p, cwd);
@@ -44,7 +48,7 @@ export async function main(argv: string[]): Promise<number> {
             case 'logs':
                 if (a.which !== 'client' && a.which !== 'server')
                     fail('logs needs client or server');
-                await logs(root, a.which as Role, a.n, a.grep);
+                await logs(root, a.which as Role, a.n, a.grep, a.follow);
                 break;
         }
         return 0;
@@ -55,4 +59,13 @@ export async function main(argv: string[]): Promise<number> {
         }
         throw e;
     }
+}
+
+/** The root of a running stack whose folder is gone (a deleted worktree) at or above dir. */
+async function orphanRoot(dir: string): Promise<string | null> {
+    const {stacks} = await scan([], false);
+    for (const s of stacks.values()) {
+        if (s.view.orphan && (dir === s.root || dir.startsWith(s.root + path.sep))) return s.root;
+    }
+    return null;
 }

@@ -14,6 +14,8 @@ import {HOME, IS_WIN, readJson, type Env, type Role} from './util.mts';
  * beside the server's log. It stays after the server stops, so restart can keep its settings.
  */
 export interface RoleState {
+    /** The format of this file. A newer xh-server reads older files. */
+    version: number;
     role: Role;
     root: string;
     app: string;
@@ -31,7 +33,11 @@ export interface RoleState {
     agentLogin?: boolean;
     /** Client: {name: checkout} of the packages it runs inline. */
     packages?: Record<string, string>;
+    /** Who started it, from --owner or XH_SERVER_OWNER, else the stack's last owner. */
+    owner?: string | null;
 }
+
+export const STATE_VERSION = 1;
 
 /** Written by the runner when the server's last step ends. */
 export interface ExitInfo {
@@ -78,9 +84,10 @@ export const files = {
 
 export function readRole(dir: string, role: Role): RoleState | null {
     const s = readJson(files.state(dir, role));
-    return s && s.role === role && typeof s.root === 'string' && typeof s.port === 'number'
-        ? s
-        : null;
+    if (!s || s.role !== role || typeof s.root !== 'string' || typeof s.port !== 'number') {
+        return null;
+    }
+    return {version: 1, ...s};
 }
 
 export function writeRole(dir: string, state: RoleState) {

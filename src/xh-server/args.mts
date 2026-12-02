@@ -21,6 +21,8 @@ export interface Args {
     timeout: number;
     n: number;
     grep: string | null;
+    follow: boolean;
+    owner: string | null;
     inline: boolean | null;
     inlineClient: boolean | null;
     inlineServer: boolean | null;
@@ -36,7 +38,14 @@ export interface Args {
 }
 
 // Flags by kind. A switch has a --no- form; null means not given.
-const FLAGS = {all: 'all', json: 'json', help: 'help', 'no-env': 'noEnv'} as const;
+const FLAGS = {
+    all: 'all',
+    json: 'json',
+    help: 'help',
+    follow: 'follow',
+    f: 'follow',
+    'no-env': 'noEnv'
+} as const;
 const MORE_FLAGS = {
     'no-client-env': 'noClientEnv',
     'no-inline-packages': 'noInlinePackages'
@@ -49,6 +58,7 @@ const SWITCHES = {
 } as const;
 const VALUES = {
     dir: 'dir',
+    owner: 'owner',
     grep: 'grep',
     'hoist-react': 'hoistReact',
     'hoist-core': 'hoistCore'
@@ -72,6 +82,8 @@ export function parseArgs(argv: string[]): Args {
         timeout: 600,
         n: 80,
         grep: null,
+        follow: false,
+        owner: null,
         inline: null,
         inlineClient: null,
         inlineServer: null,
@@ -98,7 +110,7 @@ export function parseArgs(argv: string[]): Args {
             continue;
         }
         const m = tok.match(/^--?([a-z][a-z-]*)(?:=(.*))?$/s);
-        if (!m || (tok.startsWith('-') && !tok.startsWith('--') && m[1] !== 'n')) {
+        if (!m || (tok.startsWith('-') && !tok.startsWith('--') && m[1] !== 'n' && m[1] !== 'f')) {
             fail(`unknown option ${tok}. See xh-server --help`);
         }
         const name = m[1];
@@ -176,6 +188,8 @@ export interface Plan {
     clientEnv: Env | null;
     /** --inline-package specs. [] for --no-inline-packages. */
     packageSpecs: string[] | null;
+    /** Who starts it: --owner, else XH_SERVER_OWNER. Null keeps the stack's last owner. */
+    owner: string | null;
 }
 
 function parseEnv(items: string[], flag: string): Env {
@@ -192,7 +206,7 @@ function parseEnv(items: string[], flag: string): Env {
 }
 
 /** Check that the flags fit the command, and say what they ask for. */
-export function plan(a: Args): Plan {
+export function plan(a: Args, env: NodeJS.ProcessEnv = process.env): Plan {
     const roles = rolesOf(a.which);
     const startLike = a.command === 'start' || a.command === 'restart';
     const flags: Record<Role, boolean | null> = {client: a.inlineClient, server: a.inlineServer};
@@ -256,10 +270,23 @@ export function plan(a: Args): Plan {
         packageSpecs = a.inlinePackage ?? [];
     }
 
+    if (a.owner !== null && !startLike) fail('--owner only applies to start and restart');
+    if (a.follow && a.command !== 'logs') fail('--follow only applies to logs');
+    const owner = startLike ? a.owner || env.XH_SERVER_OWNER || null : null;
+
     // A role's own flag wins over --inline.
     const modes: Partial<Record<Role, boolean | null>> = {};
     for (const role of roles) modes[role] = flags[role] ?? a.inline;
-    return {roles, modes, paths, agentLogin: a.agentLogin, serverEnv, clientEnv, packageSpecs};
+    return {
+        roles,
+        modes,
+        paths,
+        agentLogin: a.agentLogin,
+        serverEnv,
+        clientEnv,
+        packageSpecs,
+        owner
+    };
 }
 
 export const HELP = `xh-server: run a Hoist app's dev servers - the client (Rsbuild) and the server (Grails).
@@ -272,7 +299,7 @@ client-app/package.json on @xh/hoist. Each stack gets a port pair: 3000+n / 8080
   xh-server wait    [client|server|both]      wait until up; fails fast if one exits
   xh-server stop    [client|server|both]
   xh-server restart [client|server|both]
-  xh-server logs    client|server [-n 80] [--grep RE]
+  xh-server logs    client|server [-n 80] [--grep RE] [-f]
 
 Servers run in the background, outlive the shell that started them, and log to a file that
 \`logs\` reads. Run from anywhere in the app, or pass --dir <folder>.
@@ -310,8 +337,14 @@ Environment, for that run only (.env files are untouched):
 restart keeps all of these unless a flag says otherwise; a new --env or --client-env replaces
 the earlier set. start runs without them unless asked. Values show in status: no secrets.
 
+Owner, for tools that group servers by who started them:
+  --owner ID           start/restart: tag the servers with this owner. XH_SERVER_OWNER sets it
+                       when --owner is not given. Without either, a server keeps the stack's
+                       last owner. status --json shows it as owner.
+
 Every server runs with APP_<APP>_MULTI_INSTANCE_ENABLED=false, so two local servers of one app
 never join one Hazelcast cluster.
 
-Other options: --timeout SECONDS (wait, default 600), -n LINES and --grep RE (logs; start RE
-with (?i) to ignore case).`;
+Other options: --timeout SECONDS (wait, default 600), -n LINES, --grep RE and -f / --follow
+(logs: start RE with (?i) to ignore case; --follow streams new lines, across restarts, until
+killed).`;

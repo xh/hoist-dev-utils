@@ -12,9 +12,17 @@ import {after, describe, it} from 'node:test';
 import {agentLoginInfo, appCode, envPrefix, findRoot} from '../src/xh-server/app.mts';
 import {parseArgs, plan, rolesOf} from '../src/xh-server/args.mts';
 import {locateCheckout, resolveHoist, resolvePackages} from '../src/xh-server/checkouts.mts';
-import {grepRegExp} from '../src/xh-server/commands.mts';
+import {followLog, grepRegExp, lastOwner} from '../src/xh-server/commands.mts';
 import {pickSlot, portFor, slotOf} from '../src/xh-server/ports.mts';
-import {pidAlive, startRunner} from '../src/xh-server/procs.mts';
+import {
+    fitsRole,
+    parseLsof,
+    parseSs,
+    pidAlive,
+    pingHost,
+    startRunner
+} from '../src/xh-server/procs.mts';
+import {externalRoot} from '../src/xh-server/scan.mts';
 import {
     files,
     readExit,
@@ -81,7 +89,8 @@ const throwsUser = (fn: () => unknown, msg: RegExp) =>
 //------------------------
 describe('parseArgs', () => {
     it('reads the command, role and options in any order', () => {
-        const a = parseArgs(['--dir', '/x', 'logs', 'server', '-n', '20', '--grep=ERROR']);
+        const a = parseArgs(['--dir', '/x', 'logs', 'server', '-n', '20', '--grep=ERROR', '-f']);
+        assert.equal(a.follow, true);
         assert.equal(a.command, 'logs');
         assert.equal(a.which, 'server');
         assert.equal(a.dir, '/x');
@@ -374,6 +383,7 @@ describe('state', () => {
     it('writes and reads role state, and ignores an exit from an earlier run', () => {
         const dir = stackDir('/dev/toolbox', home);
         const state = {
+            version: 1,
             role: 'server' as const,
             root: '/dev/toolbox',
             app: 'toolbox',
@@ -436,5 +446,134 @@ describe('grepRegExp', () => {
         assert.ok(grepRegExp('(?i)error').test('ERROR here'));
         assert.ok(!grepRegExp('error').test('ERROR here'));
         throwsUser(() => grepRegExp('('), /--grep/);
+    });
+});
+
+describe('owner', () => {
+    const planOf = (argv: string[], env = {}) => plan(parseArgs(argv), env);
+
+    it('comes from --owner, else XH_SERVER_OWNER, for start and restart only', () => {
+        assert.equal(planOf(['start', '--owner', 'a1'], {XH_SERVER_OWNER: 'b2'}).owner, 'a1');
+        assert.equal(planOf(['restart'], {XH_SERVER_OWNER: 'b2'}).owner, 'b2');
+        assert.equal(planOf(['start'], {}).owner, null);
+        assert.equal(planOf(['stop'], {XH_SERVER_OWNER: 'b2'}).owner, null);
+        throwsUser(() => planOf(['stop', '--owner', 'a1']), /only applies to start and restart/);
+    });
+
+    it("falls back to the stack's most recent owner", () => {
+        const base = {version: 1, root: '/r', app: 'a', port: 1, pid: 1, hoist: null, env: {}};
+        const client = {
+            ...base,
+            role: 'client' as const,
+            startedAt: '2026-12-02T10:00:00Z',
+            owner: 'old'
+        };
+        const server = {
+            ...base,
+            role: 'server' as const,
+            startedAt: '2026-12-02T11:00:00Z',
+            owner: 'new'
+        };
+        assert.equal(lastOwner({client, server}), 'new');
+        assert.equal(lastOwner({client, server: {...server, owner: null}}), 'old');
+        assert.equal(lastOwner({client: null, server: null}), null);
+    });
+});
+
+describe('listeners', () => {
+    it('reads every listener and its address from lsof', () => {
+        const out = [
+            'p11',
+            'f3',
+            'n127.0.0.1:3001',
+            'p12',
+            'f4',
+            'n192.168.1.5:3001',
+            'p13',
+            'n*:8081',
+            'n[::1]:9000'
+        ].join('\n');
+        const map = parseLsof(out);
+        assert.deepEqual(map.get(3001), [
+            {pid: 11, host: '127.0.0.1', cmd: null},
+            {pid: 12, host: '192.168.1.5', cmd: null}
+        ]);
+        assert.deepEqual(map.get(8081), [{pid: 13, host: '*', cmd: null}]);
+        assert.equal(map.has(9000), false);
+    });
+
+    it('reads listeners from ss', () => {
+        const out =
+            'LISTEN 0 511 *:3000 *:* users:(("node",pid=1234,fd=20))\nLISTEN 0 50 [::ffff:127.0.0.1]:8080 *:* users:(("java",pid=99,fd=5))';
+        const map = parseSs(out);
+        assert.deepEqual(map.get(3000), [{pid: 1234, host: '*', cmd: null}]);
+        assert.deepEqual(map.get(8080), [{pid: 99, host: '[::ffff:127.0.0.1]', cmd: null}]);
+    });
+
+    it('counts only Java as a server and Rsbuild or webpack as a client', () => {
+        assert.ok(
+            fitsRole('server', '/Library/Java/jdk-25/Contents/Home/bin/java -Dx=1 Application')
+        );
+        assert.ok(!fitsRole('server', 'node server.js'));
+        assert.ok(fitsRole('client', 'node /app/node_modules/@rsbuild/core/bin/rsbuild.js dev'));
+        assert.ok(fitsRole('client', 'node node_modules/.bin/webpack serve'));
+        assert.ok(!fitsRole('client', 'node /tmp/lanproxy.mjs 192.168.1.241 3002 3002'));
+        assert.ok(fitsRole('client', null));
+    });
+
+    it('pings a wildcard listener on localhost and others on their address', () => {
+        assert.equal(pingHost('*'), 'localhost');
+        assert.equal(pingHost('[::]'), 'localhost');
+        assert.equal(pingHost('192.168.1.5'), '192.168.1.5');
+        assert.equal(pingHost('[::1]'), '[::1]');
+    });
+
+    it('takes the folder of a server whose app is gone as its root', () => {
+        const gone = path.join(tmp, 'gone-worktree');
+        assert.equal(externalRoot(path.join(gone, 'client-app')), gone);
+        assert.equal(externalRoot(gone), gone);
+        assert.equal(externalRoot(tmp), null);
+        const root = makeApp(newDev(), 'toolbox');
+        assert.equal(externalRoot(path.join(root, 'client-app')), root);
+    });
+});
+
+describe('followLog', () => {
+    it('prints the tail, then new lines, and moves to the new log after a restart', async () => {
+        const dir = path.join(tmp, 'follow');
+        fs.mkdirSync(dir);
+        const log = path.join(dir, 'server.log');
+        fs.writeFileSync(log, 'a\nb\nERROR c\n');
+        const seen: string[] = [];
+        const ctl = new AbortController();
+        const done = followLog(log, 2, null, l => seen.push(l), ctl.signal, 20);
+        await sleep(60);
+        fs.appendFileSync(log, 'd\x1b[31m!\x1b[0m\npart');
+        await sleep(60);
+        fs.appendFileSync(log, 'ial\n');
+        await sleep(60);
+        fs.renameSync(log, path.join(dir, 'server.prev.log'));
+        await sleep(60);
+        fs.writeFileSync(log, 'new 1\n');
+        await sleep(80);
+        fs.appendFileSync(log, 'new 2\n');
+        await sleep(80);
+        ctl.abort();
+        await done;
+        assert.deepEqual(seen, ['b', 'ERROR c', 'd!', 'partial', 'new 1', 'new 2']);
+    });
+
+    it('filters with --grep', async () => {
+        const log = path.join(tmp, 'follow', 'client.log');
+        fs.writeFileSync(log, 'x\nERROR 1\n');
+        const seen: string[] = [];
+        const ctl = new AbortController();
+        const done = followLog(log, 5, /ERROR/, l => seen.push(l), ctl.signal, 20);
+        await sleep(40);
+        fs.appendFileSync(log, 'y\nERROR 2\n');
+        await sleep(60);
+        ctl.abort();
+        await done;
+        assert.deepEqual(seen, ['ERROR 1', 'ERROR 2']);
     });
 });

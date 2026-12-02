@@ -8,9 +8,18 @@ import path from 'node:path';
 import {agentLoginInfo, appCode, findRoot, type AgentLogin} from './app.mts';
 import {resolveHoist} from './checkouts.mts';
 import {roleOfPort} from './ports.mts';
-import {commandLines, isUp, listeners, procCwd, runnerAlive} from './procs.mts';
+import {
+    commandLines,
+    fitsRole,
+    isUp,
+    listeners,
+    pingHost,
+    procCwd,
+    runnerAlive,
+    type Listener
+} from './procs.mts';
 import {files, readExit, readRole, stackDir, stackDirs, type RoleState} from './state.mts';
-import {branchOf, ROLES, type Env, type Role} from './util.mts';
+import {branchOf, isDir, ROLES, type Env, type Role} from './util.mts';
 
 export type RunState = 'running' | 'starting' | 'stopping' | 'stopped';
 
@@ -41,12 +50,16 @@ export interface RoleView {
     packages?: {name: string; path: string; branch: string | null}[];
     /** Server only. */
     agentLogin?: AgentLogin | null;
+    /** Who started it: --owner or XH_SERVER_OWNER, else the stack's last owner. */
+    owner: string | null;
 }
 
 export interface StackView {
     root: string;
     app: string;
     name: string;
+    /** The app folder is gone, such as a deleted worktree. Only status and stop work. */
+    orphan: boolean;
     agentLoginAvailable: boolean;
     client: RoleView;
     server: RoleView;
@@ -63,8 +76,8 @@ export interface Stack {
 
 export interface Scan {
     stacks: Map<string, Stack>;
-    /** {port: pid} of listeners in the dev ranges, or null if they can't be listed. */
-    ports: Map<number, number> | null;
+    /** {port: listeners} in the dev ranges, or null if they can't be listed. */
+    ports: Map<number, Listener[]> | null;
 }
 
 function stoppedView(role: Role): RoleView {
@@ -83,7 +96,8 @@ function stoppedView(role: Role): RoleView {
         env: {},
         inlineAvailable: false,
         inlineProblem: null,
-        inlinePath: null
+        inlinePath: null,
+        owner: null
     };
     if (role === 'client') ret.packages = [];
     else ret.agentLogin = null;
@@ -129,6 +143,7 @@ export async function scan(
                     root,
                     app,
                     name: path.basename(root),
+                    orphan: !isDir(root),
                     agentLoginAvailable: false,
                     client: stoppedView('client'),
                     server: stoppedView('server')
@@ -154,10 +169,13 @@ export async function scan(
                 return;
             }
             owned.add(state.port);
+            const hosts = (ports?.get(state.port) ?? [])
+                .filter(l => fitsRole(state.role, l.cmd))
+                .map(l => pingHost(l.host));
             Object.assign(view, {
                 state: state.stopRequestedAt
                     ? 'stopping'
-                    : (await isUp(state.role, state.port))
+                    : (await isUp(state.role, state.port, hosts))
                       ? 'running'
                       : 'starting',
                 port: state.port,
@@ -165,7 +183,8 @@ export async function scan(
                 startedAt: state.startedAt,
                 inline: !!state.hoist,
                 hoist: state.hoist,
-                env: state.env ?? {}
+                env: state.env ?? {},
+                owner: state.owner ?? null
             });
             if (state.role === 'client') {
                 view.packages = Object.entries(state.packages ?? {}).map(([name, p]) => ({
@@ -179,16 +198,25 @@ export async function scan(
 
     // Servers started some other way (IntelliJ, a plain terminal, an older xh-server).
     const external: Promise<void>[] = [];
-    for (const [port, pid] of ports ?? []) {
+    for (const [port, list] of ports ?? []) {
         if (owned.has(port)) continue;
-        const root = findRoot(procCwd(pid));
-        if (!root) continue;
         const role = roleOfPort(port);
+        const listener = list.find(l => fitsRole(role, l.cmd));
+        if (!listener) continue;
+        const root = externalRoot(procCwd(listener.pid));
+        if (!root) continue;
         const view = stack(root).view[role];
         if (view.state !== 'stopped') continue;
-        Object.assign(view, {state: 'starting', port, pid, external: true, exitCode: null});
+        Object.assign(view, {
+            state: 'starting',
+            port,
+            pid: listener.pid,
+            external: true,
+            exitCode: null
+        });
+        const hosts = list.filter(l => fitsRole(role, l.cmd)).map(l => pingHost(l.host));
         external.push(
-            isUp(role, port).then(up => {
+            isUp(role, port, hosts).then(up => {
                 if (up) view.state = 'running';
             })
         );
@@ -197,6 +225,10 @@ export async function scan(
 
     if (details) {
         for (const s of stacks.values()) {
+            if (s.view.orphan) {
+                for (const role of ROLES) s.view[role].inlineProblem = 'the app folder is gone';
+                continue;
+            }
             const login = agentLoginInfo(s.root, s.app);
             s.view.agentLoginAvailable = !!login;
             for (const role of ROLES) {
@@ -217,4 +249,15 @@ export async function scan(
         }
     }
     return {stacks, ports};
+}
+
+/**
+ * The app root for an external server's working folder: the Hoist app above it, or for a folder
+ * that is gone (a deleted worktree), the folder itself, less a trailing client-app. Null for a
+ * folder that exists outside any Hoist app.
+ */
+export function externalRoot(cwd: string | null): string | null {
+    if (!cwd) return null;
+    if (isDir(cwd)) return findRoot(cwd);
+    return path.basename(cwd) === 'client-app' ? path.dirname(cwd) : cwd;
 }

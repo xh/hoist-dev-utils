@@ -4,6 +4,7 @@
  *
  * Copyright © 2026 Extremely Heavy Industries Inc.
  */
+import {StringDecoder} from 'node:string_decoder';
 import {isDeepStrictEqual} from 'node:util';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -26,9 +27,18 @@ import {
     resolvePackages
 } from './checkouts.mts';
 import {CLIENT_BASE, pickSlot, portFor, SERVER_BASE, SLOTS, slotOf} from './ports.mts';
-import {killGroup, killPid, pidAlive, portFree, startRunner, type Step} from './procs.mts';
+import {
+    fitsRole,
+    killGroup,
+    killPid,
+    pidAlive,
+    portFree,
+    startRunner,
+    type Listener,
+    type Step
+} from './procs.mts';
 import {scan, type RoleView, type Stack} from './scan.mts';
-import {files, readRole, stackDir, writeRole} from './state.mts';
+import {files, readRole, stackDir, STATE_VERSION, writeRole, type RoleState} from './state.mts';
 import {
     branchOf,
     fail,
@@ -50,6 +60,15 @@ interface Launch {
     serverEnv: Env;
     clientEnv: Env;
     packages: Record<string, string>;
+    /** From --owner or XH_SERVER_OWNER. Null keeps the stack's last owner. */
+    owner: string | null;
+}
+
+/** The owner of the stack's most recent start, or null. */
+export function lastOwner(states: Record<Role, RoleState | null>): string | null {
+    const owned = ROLES.map(r => states[r]).filter(s => s?.owner) as RoleState[];
+    owned.sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+    return owned[0]?.owner ?? null;
 }
 
 // ---- Text ---------------------------------------------------------------------------------
@@ -110,7 +129,11 @@ function javaHome(): Env {
     return home ? {JAVA_HOME: home} : {};
 }
 
-async function busyPorts(stack: Stack, all: Map<string, Stack>, ports: Map<number, number> | null) {
+async function busyPorts(
+    stack: Stack,
+    all: Map<string, Stack>,
+    ports: Map<number, Listener[]> | null
+) {
     const busy = new Set<number>();
     for (const s of all.values()) {
         if (s === stack) continue;
@@ -132,7 +155,14 @@ async function busyPorts(stack: Stack, all: Map<string, Stack>, ports: Map<numbe
     return busy;
 }
 
-function launchRole(stack: Stack, role: Role, slot: number, serverPort: number, launch: Launch) {
+function launchRole(
+    stack: Stack,
+    role: Role,
+    slot: number,
+    serverPort: number,
+    launch: Launch,
+    owner: string | null
+) {
     const {root, app, dir} = stack;
     const port = portFor(role, slot);
     const cfg = readAppConfig(root);
@@ -180,6 +210,7 @@ function launchRole(stack: Stack, role: Role, slot: number, serverPort: number, 
     const startedAt = now();
     const pid = startRunner(dir, role, steps, env, drop);
     writeRole(dir, {
+        version: STATE_VERSION,
         role,
         root,
         app,
@@ -189,6 +220,7 @@ function launchRole(stack: Stack, role: Role, slot: number, serverPort: number, 
         stopRequestedAt: null,
         hoist,
         env: role === 'server' ? launch.serverEnv : launch.clientEnv,
+        owner,
         ...(role === 'server' ? {agentLogin: launch.agentLogin} : {packages: launch.packages})
     });
     console.log(`${role}: starting${mode} on ${port}`);
@@ -244,6 +276,8 @@ async function startRoles(root: string, roles: Role[], launch: Launch, plan: Pla
         busy: await busyPorts(stack, sc.stacks, sc.ports)
     });
     if (slot === null) fail(`no free port pair in 3000-${2999 + SLOTS} / 8080-${8079 + SLOTS}`);
+    // A start from a caller with no owner, such as a status bar, keeps the stack's owner.
+    const owner = launch.owner ?? lastOwner(states);
     // Server first, so the client proxies to its port.
     for (const role of ['server', 'client'] as const) {
         if (!roles.includes(role)) continue;
@@ -251,7 +285,8 @@ async function startRoles(root: string, roles: Role[], launch: Launch, plan: Pla
             reportRunning(stack, role, view[role], plan, launch);
             continue;
         }
-        launchRole(stack, role, slot, view.server.port ?? portFor('server', slot), launch);
+        const serverPort = view.server.port ?? portFor('server', slot);
+        launchRole(stack, role, slot, serverPort, launch, owner);
     }
 }
 
@@ -267,7 +302,8 @@ export async function start(root: string, plan: Plan, cwd: string) {
         agentLogin: !!plan.agentLogin,
         serverEnv: plan.serverEnv ?? {},
         clientEnv: plan.clientEnv ?? {},
-        packages: plan.packageSpecs ? resolvePackages(root, plan.packageSpecs, cwd) : {}
+        packages: plan.packageSpecs ? resolvePackages(root, plan.packageSpecs, cwd) : {},
+        owner: plan.owner
     };
     await startRoles(root, roles, launch, plan);
 }
@@ -310,7 +346,8 @@ export async function restart(root: string, plan: Plan, cwd: string) {
         agentLogin: plan.agentLogin ?? !!last.server?.agentLogin,
         serverEnv: plan.serverEnv ?? last.server?.env ?? {},
         clientEnv: plan.clientEnv ?? last.client?.env ?? {},
-        packages
+        packages,
+        owner: plan.owner
     };
     if (launch.agentLogin && roles.includes('server')) checkAgentLogin(root, stack.app);
     await stop(root, roles);
@@ -348,14 +385,20 @@ export async function stop(root: string, roles: Role[]) {
             // Mark it first, so status reports "stopping" (not "starting") while it shuts down.
             writeRole(stack.dir, {...state, stopRequestedAt: now()});
             // Gradle runs the app JVM under its daemon, outside the runner's process group:
-            // signal whatever listens on the port too.
-            const listener = sc.ports?.get(state.port);
-            const pids = [state.pid!, ...(listener && listener !== state.pid ? [listener] : [])];
+            // signal the Java process on the server's port too. The client's dev server is in
+            // the group, and any other process on its port, such as a LAN proxy, is not ours.
+            const jvms =
+                role === 'server'
+                    ? (sc.ports?.get(state.port) ?? [])
+                          .filter(l => l.pid !== state.pid && fitsRole('server', l.cmd))
+                          .map(l => l.pid)
+                    : [];
+            const pids = [state.pid!, ...jvms];
             killGroup(state.pid!, 'SIGTERM');
-            if (listener && listener !== state.pid) killPid(listener, 'SIGTERM');
+            jvms.forEach(pid => killPid(pid, 'SIGTERM'));
             if (!(await waitGone(pids, 30_000))) {
                 killGroup(state.pid!, 'SIGKILL');
-                if (listener) killPid(listener, 'SIGKILL');
+                jvms.forEach(pid => killPid(pid, 'SIGKILL'));
                 await waitGone(pids, 5_000);
             }
             console.log(`${role}: stopped`);
@@ -434,7 +477,13 @@ export function grepRegExp(pattern: string): RegExp {
     }
 }
 
-export async function logs(root: string, role: Role, lines: number, pattern: string | null) {
+export async function logs(
+    root: string,
+    role: Role,
+    lines: number,
+    pattern: string | null,
+    follow = false
+) {
     const dir = stackDir(root);
     if (!readRole(dir, role)) {
         const {stacks} = await scan([root], false);
@@ -446,10 +495,91 @@ export async function logs(root: string, role: Role, lines: number, pattern: str
         fail(`no ${role} log for ${root}: xh-server has not started it here`);
     }
     const re = pattern ? grepRegExp(pattern) : null;
-    const all = logTail(files.log(dir, role), 0);
+    const file = files.log(dir, role);
+    if (follow) {
+        // A reader that quits, such as head, closes the pipe: end quietly.
+        process.stdout.on('error', () => process.exit(0));
+        await followLog(file, lines, re, line => console.log(line));
+        return;
+    }
+    const all = logTail(file, 0);
     const out = re ? all.filter(l => re.test(l)) : all;
     const shown = out.slice(-lines);
     if (shown.length) console.log(shown.join('\n'));
+}
+
+/**
+ * Print the last lines of a log, then each new line as it comes, until the signal aborts. A
+ * restart moves the log to its .prev.log and starts a new one: follow the new one.
+ */
+export async function followLog(
+    file: string,
+    lines: number,
+    re: RegExp | null,
+    emit: (line: string) => void,
+    signal?: AbortSignal,
+    pollMs = 300
+) {
+    const show = (line: string) => {
+        const clean = stripAnsi(line.replace(/\r$/, ''));
+        if (!re || re.test(clean)) emit(clean);
+    };
+    let fd: number | null = null;
+    let ino = 0;
+    let pos = 0;
+    let decoder = new StringDecoder('utf8');
+    let partial = '';
+
+    const readNew = () => {
+        if (fd === null) return;
+        const size = fs.fstatSync(fd).size;
+        if (size < pos) pos = 0; // Truncated in place.
+        while (pos < size) {
+            const buf = Buffer.alloc(Math.min(size - pos, 1024 * 1024));
+            const n = fs.readSync(fd, buf, 0, buf.length, pos);
+            if (!n) break;
+            pos += n;
+            const parts = (partial + decoder.write(buf.subarray(0, n))).split('\n');
+            partial = parts.pop()!;
+            parts.forEach(show);
+        }
+    };
+    const open = () => {
+        try {
+            fd = fs.openSync(file, 'r');
+            ino = fs.fstatSync(fd).ino;
+        } catch {
+            fd = null;
+        }
+        pos = 0;
+        partial = '';
+        decoder = new StringDecoder('utf8');
+    };
+
+    open();
+    if (fd !== null) {
+        const tail = logTail(file, 0);
+        const shown = re ? tail.filter(l => re.test(l)) : tail;
+        shown.slice(-lines).forEach(l => emit(l));
+        pos = fs.fstatSync(fd).size;
+    }
+    while (!signal?.aborted) {
+        await sleep(pollMs);
+        readNew();
+        let current: fs.Stats | null = null;
+        try {
+            current = fs.statSync(file);
+        } catch {}
+        if (current && (fd === null || current.ino !== ino)) {
+            if (fd !== null) {
+                readNew();
+                if (partial) show(partial);
+                fs.closeSync(fd);
+            }
+            open();
+        }
+    }
+    if (fd !== null) fs.closeSync(fd);
 }
 
 // ---- Status -------------------------------------------------------------------------------
@@ -466,7 +596,7 @@ export async function status(root: string | null, showAll: boolean, asJson: bool
         return;
     }
     for (const {view: s} of shown) {
-        console.log(`${s.app} (${s.root})`);
+        console.log(`${s.app} (${s.root})` + (s.orphan ? ' (folder gone)' : ''));
         for (const role of ROLES) {
             const r = s[role];
             const where = r.port ? ` on ${r.port}` : '';

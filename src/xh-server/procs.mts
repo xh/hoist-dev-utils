@@ -61,33 +61,76 @@ export function runnerAlive(
     return lines.get(pid!)?.includes(specFile) ?? false;
 }
 
+/** A process listening on a port in the dev ranges. */
+export interface Listener {
+    pid: number;
+    /** The address it listens on: * for all, or one address such as 127.0.0.1 or [::1]. */
+    host: string;
+    /** Its command line, where ps can tell. */
+    cmd: string | null;
+}
+
+/** {port: listeners} from the output of `lsof -nP -iTCP -sTCP:LISTEN -Fpn`. */
+export function parseLsof(out: string): Map<number, Listener[]> {
+    const ret = new Map<number, Listener[]>();
+    let pid = 0;
+    for (const line of out.split('\n')) {
+        if (line.startsWith('p')) pid = Number(line.slice(1));
+        else if (line.startsWith('n') && pid) {
+            const colon = line.lastIndexOf(':');
+            const port = Number(line.slice(colon + 1));
+            if (inRange(port)) addListener(ret, port, pid, line.slice(1, colon));
+        }
+    }
+    return ret;
+}
+
+/** {port: listeners} from the output of `ss -ltnpH`. */
+export function parseSs(out: string): Map<number, Listener[]> {
+    const ret = new Map<number, Listener[]>();
+    for (const line of out.split('\n')) {
+        const m = line.match(/\s(\S+):(\d+)\s+\S+\s+users:\(\("[^"]*",pid=(\d+)/);
+        if (m && inRange(Number(m[2]))) addListener(ret, Number(m[2]), Number(m[3]), m[1]);
+    }
+    return ret;
+}
+
+function addListener(map: Map<number, Listener[]>, port: number, pid: number, host: string) {
+    const list = map.get(port) ?? [];
+    if (!list.some(l => l.pid === pid && l.host === host)) list.push({pid, host, cmd: null});
+    map.set(port, list);
+}
+
 /**
- * {port: pid} for listening sockets in the dev port ranges. Null if neither lsof nor ss is
- * available, so the caller can't see servers started outside xh-server.
+ * {port: listeners} for listening sockets in the dev port ranges, with their command lines.
+ * Null if neither lsof nor ss is available, so the caller can't see servers started outside
+ * xh-server.
  */
-export function listeners(): Map<number, number> | null {
-    const ret = new Map<number, number>();
-    if (hasCommand('lsof')) {
-        let pid = 0;
-        for (const line of run('lsof', ['-nP', '-iTCP', '-sTCP:LISTEN', '-Fpn']).split('\n')) {
-            if (line.startsWith('p')) pid = Number(line.slice(1));
-            else if (line.startsWith('n') && pid) {
-                const port = Number(line.slice(line.lastIndexOf(':') + 1));
-                if (inRange(port) && !ret.has(port)) ret.set(port, pid);
-            }
-        }
-        return ret;
-    }
-    if (hasCommand('ss')) {
-        for (const line of run('ss', ['-ltnpH']).split('\n')) {
-            const m = line.match(/:(\d+)\s+\S+\s+users:\(\("[^"]*",pid=(\d+)/);
-            if (m && inRange(Number(m[1])) && !ret.has(Number(m[1]))) {
-                ret.set(Number(m[1]), Number(m[2]));
-            }
-        }
-        return ret;
-    }
-    return null;
+export function listeners(): Map<number, Listener[]> | null {
+    let ret: Map<number, Listener[]>;
+    if (hasCommand('lsof')) ret = parseLsof(run('lsof', ['-nP', '-iTCP', '-sTCP:LISTEN', '-Fpn']));
+    else if (hasCommand('ss')) ret = parseSs(run('ss', ['-ltnpH']));
+    else return null;
+    const all = [...ret.values()].flat();
+    const lines = commandLines([...new Set(all.map(l => l.pid))]);
+    for (const l of all) l.cmd = lines?.get(l.pid) ?? null;
+    return ret;
+}
+
+/**
+ * Whether a listener's command fits the role: Java for the server, the Rsbuild or webpack dev
+ * server for the client. Keeps other processes on a dev port, such as a LAN proxy, out of
+ * status and stop. Without a command line to check, assume it fits.
+ */
+export function fitsRole(role: Role, cmd: string | null): boolean {
+    if (cmd === null) return true;
+    if (role === 'server') return /(^|[\\/])java(\.exe)?(\s|$)/.test(cmd);
+    return /rsbuild|webpack/.test(cmd);
+}
+
+/** The host to ping a listener on. A wildcard listener answers on localhost. */
+export function pingHost(host: string): string {
+    return ['*', '0.0.0.0', '::', '[::]'].includes(host) ? 'localhost' : host;
 }
 
 /** Whether a port is free to listen on. For when listeners() can't tell. */
@@ -113,9 +156,19 @@ export function procCwd(pid: number): string | null {
     return null;
 }
 
-/** The server answers /xh/ping; the client is up once it answers any request. */
-export async function isUp(role: Role, port: number): Promise<boolean> {
-    const url = `http://localhost:${port}/` + (role === 'server' ? 'xh/ping' : '');
+/**
+ * Whether a server is up on any of the hosts. The server answers /xh/ping. The client is up once
+ * it answers any request.
+ */
+export async function isUp(role: Role, port: number, hosts = ['localhost']): Promise<boolean> {
+    for (const host of new Set(hosts.length ? hosts : ['localhost'])) {
+        if (await isUpOn(role, port, host)) return true;
+    }
+    return false;
+}
+
+async function isUpOn(role: Role, port: number, host: string): Promise<boolean> {
+    const url = `http://${host}:${port}/` + (role === 'server' ? 'xh/ping' : '');
     try {
         const res = await fetch(url, {signal: AbortSignal.timeout(1500), redirect: 'manual'});
         if (role === 'client') return true;

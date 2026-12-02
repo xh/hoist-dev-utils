@@ -346,7 +346,7 @@ xh-server start [client|server|both]    # start what is not running, and return 
 xh-server wait [client|server|both]     # wait until up. Fails fast if a server exits.
 xh-server restart [client|server|both]
 xh-server stop [client|server|both]
-xh-server logs client|server [-n 80] [--grep RE]
+xh-server logs client|server [-n 80] [--grep RE] [-f]   # -f streams new lines, across restarts
 ```
 
 `xh-server --help` lists every option. The main ones:
@@ -359,10 +359,15 @@ xh-server logs client|server [-n 80] [--grep RE]
 | `--agent-login` | Run the server with the app's throwaway agent login. |
 | `--env KEY=VAL` | Set a variable for the server, for that run only. |
 | `--client-env KEY=VAL` | Set a variable for the client, for that run only, for example `XH_DEV_LAZY_COMPILATION=false`. |
+| `--owner ID` | Tag the servers with who started them. `XH_SERVER_OWNER` sets it when the flag is not given. |
 
 `restart` keeps each setting a server last ran with unless a flag changes it. `start` uses only
 the flags given. Without a path, an inline server in a worktree `<app>-worktrees/<name>` uses
 `<lib>-worktrees/<name>`, and one in a main checkout uses the sibling `../<lib>`.
+
+A tool that groups servers by who started them, such as an agents panel, can set
+`XH_SERVER_OWNER` in each agent's shell. A start with no owner, such as one from a status bar,
+keeps the stack's last owner.
 
 Every server runs with `APP_<APP>_MULTI_INSTANCE_ENABLED=false`, so two local servers of one app
 never join one Hazelcast cluster.
@@ -395,11 +400,16 @@ set, `%LOCALAPPDATA%` on Windows, or `XH_SERVER_STATE_DIR`). It holds each serve
 log. `status --all` reads every folder, so it lists the stacks of all checkouts and worktrees.
 
 It also finds servers started some other way, such as from IntelliJ, if they listen on a port in
-3000-3009 or 8080-8089. This needs `lsof` or `ss`. `status` marks them as external. You can stop
-them, but `restart` and `logs` do not work for them.
+3000-3009 or 8080-8089. It counts a Java process as a server and an Rsbuild or webpack process as
+a client, and ignores anything else on those ports. This needs `lsof` or `ss`. `status` marks
+these servers as external. You can stop them, but `restart` and `logs` do not work for them.
 
-`status --json` gives each stack's `root` and `app`, and for each server its `state`, `port`,
-`pid`, `inline`, `hoist` and `hoistBranch`, `env`, `log` and `exitCode`. The client adds
+If an app folder is deleted while its servers run, such as a removed worktree, `status` marks the
+stack as an orphan. Pass the old path to stop it: `xh-server stop --dir <path>`.
+
+`status --json` gives each stack's `root`, `app` and `orphan`, and for each server its `state`,
+`port`, `pid`, `external`, `inline`, `hoist` and `hoistBranch`, `env`, `owner`, `log`, `exitCode`
+and `stoppedByRequest`. The client adds
 `packages` and the server adds `agentLogin`. Other tools can read it, so keep these fields stable.
 
 ## Favicons
