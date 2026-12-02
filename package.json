@@ -11,10 +11,12 @@
     "author": "Extremely Heavy Industries, Inc.",
     "license": "Apache-2.0",
     "bin": {
-        "xh-changelog": "bin/xh-changelog.js"
+        "xh-changelog": "bin/xh-changelog.js",
+        "xh-server": "bin/xh-server.mjs"
     },
     "files": [
         "bin/**/*",
+        "dist/**/*",
         "configureRsbuild.js",
         "configureRsbuild.d.ts",
         "configureVitest.js",
@@ -23,7 +25,9 @@
         "static/**/*"
     ],
     "scripts": {
-        "test": "node --test \"test/**/*.test.js\"",
+        "build": "tsc",
+        "typecheck": "tsc --noEmit",
+        "test": "node --test \"test/**/*.test.{js,mts}\"",
         "changelog": "node bin/xh-changelog.js"
     },
     "engines": {
@@ -45,8 +49,10 @@
         "type-fest": "^6.0.3"
     },
     "devDependencies": {
+        "@types/node": "~22.20.7",
         "changelog-parser": "4.1.0",
-        "prettier": "^3.10.1"
+        "prettier": "^3.10.1",
+        "typescript": "~7.0.2"
     },
     "packageManager": "pnpm@12.23.0"
 }
