@@ -102,34 +102,11 @@ and build with `RSDOCTOR=true`, and Rsbuild registers and launches
 See the [Hoist React docs](https://github.com/xh/hoist-react/blob/develop/docs/build-and-deploy-app.md)
 for step-by-step details on the build process.
 
-### Migrating from v15 (webpack)
+### Upgrading
 
-Dev-utils 16 is Rsbuild only - `configureWebpack()` is gone. To move an app:
-
-1. Take `@xh/hoist-dev-utils` 16 **and `@xh/hoist` 88 together, in one commit** - v16 emits TC39
-   (`2023-11`) decorators and v88 is the first hoist-react written against them. See hoist-react's
-   v88 upgrade notes for the app-side codemods (`accessor` keywords, `makeObservable(this)`
-   removal, `@persist` ordering). Under pnpm, replace the `webpack`, `webpack-cli` and
-   `webpack-dev-server` entries in `publicHoistPattern` with `@rsbuild/core`.
-2. Replace `webpack.config.js` with an `rsbuild.config.mjs` as above. Options carry over 1:1,
-   except: `babelPresetEnvOptions` becomes `swcOptions`, `terserOptions` becomes `minifyOptions`,
-   `stats` / `infrastructureLoggingLevel` become `logLevel`, `babelIncludePaths` /
-   `babelExcludePaths` become `extraIncludePaths` / `extraExcludePaths` (old names still accepted,
-   with a deprecation warning), and `devServerOptions.proxy` entries use http-proxy-middleware v3
-   names (`pathFilter`, not `context`). `analyzeBundles` has no replacement option and is rejected -
-   drop it and use Rsdoctor as above. The renamed options are rejected too, each with a pointer to
-   its replacement, so nothing carries over silently.
-3. Update scripts: `webpack-dev-server` becomes `rsbuild dev`, `webpack --env prodBuild` becomes
-   `rsbuild build --env-mode prod`, `--env inlineHoist` gives way to
-   [local checkouts](#local-checkouts), and
-   `--no-live-reload` becomes `XH_DEV_LIVE_RELOAD=false` (a gitignored `.env.local` is the place
-   for it). Drop the `NODE_OPTIONS=--max_old_space_size=3072` bump - it is no longer needed.
-4. Update CI: `pnpm build --env appVersion="$VERSION" --env appBuild="$TAG"` becomes
-   `XH_APP_VERSION="$VERSION" XH_APP_BUILD="$TAG" pnpm build`.
-5. Build and compare. Output lands in `build/` with the same layout (JS and CSS at the root, media
-   under `static/media`, per-app `index.html` and `public/<app>/manifest.json`), plus `.br` / `.gz`
-   twins of compressible assets. Chunk boundaries differ from webpack's, so per-file names and sizes
-   will not line up.
+Each major release with breaking changes has upgrade notes in
+[`docs/upgrade-notes/`](docs/upgrade-notes/), linked from its Breaking Changes in the
+[CHANGELOG](CHANGELOG.md).
 
 ## Local checkouts
 
@@ -210,8 +187,8 @@ A running dev server keeps the checkouts it started with. Restart it after a cha
    If `build.gradle` locks dependencies, skip the strict lock when a checkout is included, as with
    `if (!gradle.ext.has('xhCheckouts'))`.
 
-4. Remove what the file replaces: `startWithHoist`, `testWithHoist`, the `inlineHoist` and
-   `inlinePackages` options, and any `runHoistInline` or `XH_HOIST_CORE_PATH` handling.
+To move an app from the old `startWithHoist` scripts and `inlineHoist` option, see the
+[v17 upgrade notes](docs/upgrade-notes/v17-upgrade-notes.md).
 
 `xh-checkouts install` runs `pnpm install` in each npm checkout, or yarn or npm where the
 checkout's lockfile says so. It does nothing when the file lists no npm checkouts.

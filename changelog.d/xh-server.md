@@ -1,11 +1,13 @@
 ### 💥 Breaking Changes
 
+See [`docs/upgrade-notes/v17-upgrade-notes.md`](docs/upgrade-notes/v17-upgrade-notes.md) for
+detailed, step-by-step upgrade instructions with before/after code examples.
+
 * Requires Node 22.18 or later, up from 22.15.
 * Local checkouts now come from one gitignored file per repo, `xh-checkouts.local.json`. The
   `inlineHoist` and `inlinePackages` options are removed, and the configs no longer read
   `XH_INLINE_HOIST`, `XH_HOIST_REACT_PATH` or `XH_INLINE_PACKAGES`. Apps replace their
-  `startWithHoist` and `testWithHoist` scripts and any `runHoistInline` Gradle setup. See the README
-  section "Local checkouts" for the steps.
+  `startWithHoist` and `testWithHoist` scripts and any `runHoistInline` Gradle setup.
 
 ### 🎁 New Features
 

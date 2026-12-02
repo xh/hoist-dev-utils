@@ -176,6 +176,12 @@ For a longer entry, edit the fragment by hand, with the same `###` sections and 
 `CHANGELOG.md`. The README section "Changelog fragments" documents the format and the other
 commands.
 
+A major with breaking changes gets upgrade notes in `docs/upgrade-notes/v<major>-upgrade-notes.md`,
+in the format hoist-react and hoist-chat-kit use: a From / Released / Difficulty banner, an
+overview, prerequisites, numbered steps with before/after code, and a verification checklist. The
+fragment's `💥 Breaking Changes` section opens with a sentence that links them. Keep upgrade steps
+out of the README.
+
 What goes in each section:
 - `💥 Breaking Changes` - incompatible changes. Note the required hoist-react version.
 - `🎁 New Features` - new `configureRsbuild()` or `configureVitest()` options or capabilities.
