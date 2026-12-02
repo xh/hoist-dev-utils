@@ -58,6 +58,10 @@ jobs:
         - name: Install dependencies
           run: pnpm install --frozen-lockfile
 
+        # Compiles the TypeScript bins (xh-server) in src/ to dist/, which the package ships.
+        - name: Build
+          run: pnpm build
+
         - name: Prepare snapshot version
           id: snapshot
           uses: ./.github/actions/prepare-npm-snapshot-version

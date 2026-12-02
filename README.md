@@ -310,6 +310,98 @@ not collect a checkout's own specs, because `include` globs match under the proj
 The name matches Vitest's own `configureVitest` plugin hook. The two are unrelated: this one is a
 config factory, like `configureRsbuild()`.
 
+## Dev servers with xh-server
+
+`xh-server` runs a Hoist app's two local dev servers: the client (the Rsbuild dev server) and the
+server (Grails `bootRun`). It starts each one in the background, so it outlives the shell or agent
+that started it, and logs its output to a file. Each app checkout or worktree gets its own port
+pair: the first free of 3000/8080, 3001/8081 and so on. The client proxies to its own server.
+
+It works for any repo or worktree with a Grails `build.gradle` at its root and a
+`client-app/package.json` on `@xh/hoist`. It runs on macOS and Linux. Windows may work, but nobody
+has tested it.
+
+### Run it
+
+The package installs the command in `client-app/node_modules/.bin`. Run it from anywhere in the
+app, or pass `--dir <folder>`:
+
+```sh
+cd client-app && pnpm exec xh-server status         # from client-app
+client-app/node_modules/.bin/xh-server status        # from the repo root
+```
+
+To type a bare `xh-server` anywhere, add a shell function that finds the command in the current
+repo:
+
+```sh
+xh-server() { "$(git rev-parse --show-toplevel)/client-app/node_modules/.bin/xh-server" "$@"; }
+```
+
+### Commands
+
+```sh
+xh-server status [--all] [--json]       # this app's stack, or every stack with --all
+xh-server start [client|server|both]    # start what is not running, and return at once
+xh-server wait [client|server|both]     # wait until up. Fails fast if a server exits.
+xh-server restart [client|server|both]
+xh-server stop [client|server|both]
+xh-server logs client|server [-n 80] [--grep RE]
+```
+
+`xh-server --help` lists every option. The main ones:
+
+| Option | Effect |
+|--------|--------|
+| `--inline-client`, `--inline-server`, `--inline` | Run against a local hoist-react or hoist-core checkout. Each has a `--no-` form. |
+| `--hoist-react PATH`, `--hoist-core PATH` | Run inline against this checkout: a path or a bare worktree name. |
+| `--inline-package NAME[=PATH]` | Run a companion package, such as `@xh/hoist-chat-kit`, inline in the client. |
+| `--agent-login` | Run the server with the app's throwaway agent login. |
+| `--env KEY=VAL` | Set a variable for the server, for that run only. |
+| `--client-env KEY=VAL` | Set a variable for the client, for that run only, for example `XH_DEV_LAZY_COMPILATION=false`. |
+
+`restart` keeps each setting a server last ran with unless a flag changes it. `start` uses only
+the flags given. Without a path, an inline server in a worktree `<app>-worktrees/<name>` uses
+`<lib>-worktrees/<name>`, and one in a main checkout uses the sibling `../<lib>`.
+
+Every server runs with `APP_<APP>_MULTI_INSTANCE_ENABLED=false`, so two local servers of one app
+never join one Hazelcast cluster.
+
+### App settings
+
+An app can add an `xh-server.json` at its repo root. All keys are optional:
+
+```json
+{
+    "agentLogin": {
+        "user": "agent@xh.io",
+        "password": "localDevOnly",
+        "note": "in-memory H2 db, no OAuth",
+        "env": {"APP_TOOLBOX_USE_H2": "true", "APP_TOOLBOX_OAUTH_PROVIDER": "NONE"}
+    },
+    "serverEnv": {},
+    "clientEnv": {}
+}
+```
+
+`agentLogin` is what `--agent-login` runs with. xh-server adds the hoist-core bootstrap admin
+variables from `user` and `password`. `serverEnv` and `clientEnv` apply to every run. Status
+output shows these values, so the file must hold no secrets.
+
+### State and logs
+
+xh-server keeps a folder per stack under `~/.local/state/xh-server/stacks` (`$XDG_STATE_HOME` if
+set, `%LOCALAPPDATA%` on Windows, or `XH_SERVER_STATE_DIR`). It holds each server's state and its
+log. `status --all` reads every folder, so it lists the stacks of all checkouts and worktrees.
+
+It also finds servers started some other way, such as from IntelliJ, if they listen on a port in
+3000-3009 or 8080-8089. This needs `lsof` or `ss`. `status` marks them as external. You can stop
+them, but `restart` and `logs` do not work for them.
+
+`status --json` gives each stack's `root` and `app`, and for each server its `state`, `port`,
+`pid`, `inline`, `hoist` and `hoistBranch`, `env`, `log` and `exitCode`. The client adds
+`packages` and the server adds `agentLogin`. Other tools can read it, so keep these fields stable.
+
 ## Favicons
 
 To include a favicon with your app, provide the `favicon` option to `configureRsbuild()`. This can be either
@@ -581,6 +673,12 @@ This repo itself is managed with [pnpm](https://pnpm.io) - run `pnpm install` to
 dependencies. The `packageManager` field in `package.json` pins the exact pnpm version. Install
 any recent pnpm (see [pnpm.io/installation](https://pnpm.io/installation)), and it switches to the
 pinned version automatically. Run `pnpm test` for the `node --test` specs under `test/`.
+
+`xh-server` is TypeScript under `src/`. `pnpm build` compiles it to `dist/`, which the publish
+workflows do before `npm publish`. A linked checkout needs no build: `bin/xh-server.mjs` runs the
+`src/` files, and Node strips their types. That needs Node 22.18 or later. Keep the sources to
+erasable syntax, so no enums, namespaces or parameter properties. Run `pnpm typecheck` to check
+the types.
 
 ------------------------------------------
 

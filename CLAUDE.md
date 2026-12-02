@@ -59,6 +59,12 @@ Two config modules over a small shared core:
   commands. App builds use `appJson.js` and `fragments.js` for the in-app release notes. The
   `check-changelog` action runs `bin/xh-changelog.js` from its own checkout, so the CLI must stay
   plain Node with no dependencies.
+- **`src/xh-server/`** and **`bin/xh-server.mjs`** - the `xh-server` command, which runs an app's
+  dev servers. Documented in the README section "Dev servers with xh-server". It is the one
+  TypeScript part of the package and has no dependencies. `procs.mts` starts each server in a
+  detached `runner.mts`, which leads the server's process group and records its exit code.
+  `scan.mts` builds the `status` view, and `status --json` is read by other tools, so keep its
+  fields stable.
 
 Key behaviors:
 - Accepts ~30 env parameters from the app's `rsbuild.config.mjs`, with build-time overrides as
@@ -80,11 +86,16 @@ Key behaviors:
 
 ## Development
 
-There is no build step. The package ships `configureRsbuild.js`, `configureVitest.js`, their
-`.d.ts` files, `bin/**/*`, `lib/**/*` and `static/**/*` directly. `pnpm test` runs the `node --test`
-specs under `test/`, which do not ship. They cover the shared compile settings, `configureVitest()`,
-the option keys in the declarations and the changelog tooling. Validate a build change by
-building and running Toolbox.
+The package ships `configureRsbuild.js`, `configureVitest.js`, their `.d.ts` files, `bin/**/*`,
+`lib/**/*` and `static/**/*` as written. The one build step is `pnpm build`, which compiles
+`src/` (xh-server) with `tsc` to the gitignored `dist/`. The publish workflows run it before
+`npm publish`. Node will not strip types under `node_modules`, so the published bin must be
+compiled JS. A local checkout runs `src/` directly, so write it in erasable syntax only and import
+sibling files by their `.mts` names. `pnpm typecheck` checks the types.
+
+`pnpm test` runs the `node --test` specs under `test/`, which do not ship. They cover the shared
+compile settings, `configureVitest()`, the option keys in the declarations, the changelog tooling
+and xh-server. Validate a build change by building and running Toolbox.
 
 **Package manager: pnpm.** `pnpm-lock.yaml` is the source of truth - do not invoke `npm install`
 or `yarn install`, and do not create a `package-lock.json` or `yarn.lock`. The required pnpm
@@ -97,6 +108,8 @@ tree in read-only fashion without reinstalling.
 ```bash
 pnpm install          # Install dependencies
 pnpm test                 # Run the node --test specs under test/
+pnpm build                # Compile src/ (xh-server) to dist/
+pnpm typecheck            # Type-check src/
 pnpm prettier --check .   # Check formatting
 pnpm prettier --write .   # Fix formatting
 pnpm outdated             # List deps with newer versions than the lockfile / specs allow
