@@ -23,7 +23,3 @@
 
 * `@xh/hoist-cli` lives in `packages/hoist-cli` and publishes with dev-utils at the same version.
   Its xh-server is TypeScript, compiled to `dist/` by `pnpm build` before publishing.
-
-### 📚 Libraries
-
-* @xh/hoist-cli `added @ 17.0`
