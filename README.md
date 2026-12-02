@@ -721,7 +721,7 @@ and the deploy workflows publish both at the same version. Its resolver for loca
 `lib/checkouts.js`, is plain Node, which the build configs also load. `xh-server` is TypeScript
 under `src/`. `pnpm build` compiles it to `dist/`, which the publish workflows do before
 `npm publish`. A linked checkout needs no build: `bin/xh-server.mjs` runs the `src/` files, and
-Node strips their types. That needs Node 22.18 or later. Keep the sources to erasable syntax, so no
+Node strips their types. Both packages need Node 22.18 or later. Keep the sources to erasable syntax, so no
 enums, namespaces or parameter properties. Run `pnpm typecheck` to check the types.
 
 ------------------------------------------

@@ -11,9 +11,12 @@
 // of files outside node_modules, so there is nothing to rebuild.
 import {existsSync} from 'node:fs';
 
+const [major, minor] = process.versions.node.split('.').map(Number);
+if (major < 22 || (major === 22 && minor < 18)) {
+    console.error(`xh-server: needs Node 22.18 or later, found ${process.version}.`);
+    process.exit(1);
+}
 const src = new URL('../src/xh-server/cli.mts', import.meta.url);
-const dist = new URL('../dist/xh-server/cli.mjs', import.meta.url);
-const runSrc = existsSync(src) && (process.features.typescript || !existsSync(dist));
-const entry = runSrc ? src : dist;
+const entry = existsSync(src) ? src : new URL('../dist/xh-server/cli.mjs', import.meta.url);
 const {main} = await import(entry.href);
 process.exitCode = await main(process.argv.slice(2));

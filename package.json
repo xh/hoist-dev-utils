@@ -33,7 +33,7 @@
         "changelog": "node bin/xh-changelog.js"
     },
     "engines": {
-        "node": ">=22.15.0"
+        "node": ">=22.18.0"
     },
     "dependencies": {
         "@rsbuild/core": "2.3.6",
