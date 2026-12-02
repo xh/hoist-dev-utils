@@ -50,7 +50,6 @@ export default ({envMode}) =>
         favicon: './public/favicon.svg',
         devServerOpenPage: 'app/',
         prodBuild: envMode === 'prod',
-        inlineHoist: envMode === 'inlineHoist',
         ...readCliEnv()
     });
 ```
@@ -59,8 +58,7 @@ Run with `rsbuild dev` / `rsbuild build --env-mode prod`. Build-time options rea
 `configureRsbuild()` in three layers (Rsbuild's CLI has no `--env key=value` flag, and its own
 `--env` means something else):
 
-1. **Mode** - `--env-mode prod` / `--env-mode inlineHoist`, mapped in the app's config onto
-   `prodBuild` / `inlineHoist` as above.
+1. **Mode** - `--env-mode prod`, mapped in the app's config onto `prodBuild` as above.
 2. **CI overrides** - `XH_*` environment variables mapped by `readCliEnv()`, e.g.
    `XH_APP_VERSION=1.2.3 XH_APP_BUILD=abc123 rsbuild build --env-mode prod`.
 3. **Per-mode and per-developer defaults** - the same `XH_*` variables in dotenv files, which
@@ -122,7 +120,8 @@ Dev-utils 16 is Rsbuild only - `configureWebpack()` is gone. To move an app:
    drop it and use Rsdoctor as above. The renamed options are rejected too, each with a pointer to
    its replacement, so nothing carries over silently.
 3. Update scripts: `webpack-dev-server` becomes `rsbuild dev`, `webpack --env prodBuild` becomes
-   `rsbuild build --env-mode prod`, `--env inlineHoist` becomes `--env-mode inlineHoist`, and
+   `rsbuild build --env-mode prod`, `--env inlineHoist` gives way to
+   [local checkouts](#local-checkouts), and
    `--no-live-reload` becomes `XH_DEV_LIVE_RELOAD=false` (a gitignored `.env.local` is the place
    for it). Drop the `NODE_OPTIONS=--max_old_space_size=3072` bump - it is no longer needed.
 4. Update CI: `pnpm build --env appVersion="$VERSION" --env appBuild="$TAG"` becomes

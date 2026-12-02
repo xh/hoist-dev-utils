@@ -202,12 +202,12 @@ export function killPid(pid: number, signal: NodeJS.Signals) {
 
 /**
  * Variables a package manager set for the script that runs xh-server, as with
- * `pnpm exec xh-server`. Passed on, they would steer the package manager the server runs:
+ * `pnpm exec xh-server`. npm, pnpm and yarn all set npm_execpath. Passed on, they would steer the package manager the server runs:
  * npm_config_* are config to pnpm and npm. Outside a script, a user's own variables pass.
  */
 function isRunnerNoise(key: string): boolean {
-    if (!process.env.npm_lifecycle_event && !process.env.PNPM_SCRIPT_SRC_DIR) return false;
-    return /^(npm_|PNPM_SCRIPT_SRC_DIR$|INIT_CWD$)/.test(key);
+    if (!process.env.npm_execpath) return false;
+    return /^(npm_|pnpm_config_|PNPM_SCRIPT_SRC_DIR$|INIT_CWD$)/.test(key);
 }
 
 /**
