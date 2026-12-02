@@ -53,6 +53,8 @@ const {
     withInlineCacheDigest
 } = require('./lib/inlinePackages');
 
+const {resolveCheckouts} = require('./lib/checkouts');
+
 // These are not deps of hoist-dev-utils but of the consuming app, so resolve them from the
 // app's own directory (basePath).
 const hoistReactPkg = resolveAppPackage('@xh/hoist', basePath),
@@ -70,12 +72,13 @@ const hoistReactPkg = resolveAppPackage('@xh/hoist', basePath),
  *
  * Sample commands to run configurations produced by this method include:
  *      `rsbuild build --env-mode prod` to trigger a production build
- *      `rsbuild dev --env-mode inlineHoist` to run dev server w/hoist-react in inline mode
+ *      `XH_INLINE_HOIST=true rsbuild dev` to run dev server w/hoist-react in inline mode
  *      `XH_INLINE_PACKAGES=@xh/hoist-chat-kit rsbuild dev` to run a companion package inline
  *
  * Note that Rsbuild's CLI has no `--env key=value` flag. Build-time overrides (appVersion, appBuild)
  * flow in as environment variables - see the `{@link readCliEnv}` helper, which maps
- * `XH_APP_VERSION`, `XH_APP_BUILD`, `XH_PROD_BUILD`, `XH_INLINE_HOIST`, `XH_INLINE_PACKAGES`, etc.
+ * `XH_APP_VERSION`, `XH_APP_BUILD`, `XH_PROD_BUILD`, `XH_INLINE_HOIST`, etc. The local checkout variables,
+ * such as `XH_INLINE_PACKAGES`, are read where the checkouts are resolved - see lib/checkouts.js.
  * onto env options.
  *
  * @param {Object} env - config passed in from the app's rsbuild config.
@@ -86,17 +89,16 @@ const hoistReactPkg = resolveAppPackage('@xh/hoist', basePath),
  * @param {string} [env.appVersion] - client version - baked into client as XH.appVersion
  * @param {string} [env.appBuild] - build/git tag - baked into client as XH.appBuild
  * @param {boolean} [env.prodBuild=false] - true to indicate this is a build (as opposed to run of the dev server)
- * @param {boolean} [env.inlineHoist=false] - true to use a locally checked-out copy of hoist-react
- *      when running the dev server, as opposed to using the downloaded dependency. This allows
- *      hoist-react developers to test plugin changes. Dev-mode only. The checkout is a sibling of
- *      the app's repo at `../../hoist-react`, unless the `XH_HOIST_REACT_PATH` environment variable
- *      names another (absolute) path, e.g. a git worktree.
- * @param {(string|string[])} [env.inlinePackages] - companion packages to run from a local checkout
- *      in place of the installed copy, as inlineHoist does for hoist-react - e.g.
- *      `@xh/hoist-chat-kit`. Each entry is `name`, for a checkout that is a sibling of the app's repo
- *      named for the package without its scope (`../../hoist-chat-kit`), or `name=/abs/path`. A
- *      comma-separated string is also accepted, as set by the `XH_INLINE_PACKAGES` environment
- *      variable. Every peerDependency of an inline package, plus `@xh/hoist` and React, resolves to
+ * @param {boolean} [env.inlineHoist=false] - true to require a local checkout of hoist-react in
+ *      place of the installed package. Without it, the dev server still runs Hoist inline when the
+ *      repo's `xh-checkouts.local.json` lists `@xh/hoist`. See the README section "Local
+ *      checkouts" for how the checkout is found. Dev-mode only.
+ * @param {(string|string[])} [env.inlinePackages] - companion packages, such as
+ *      `@xh/hoist-chat-kit`, that this project requires from a local checkout in place of the
+ *      installed copy. Each entry is `name` or `name=/abs/path`, the path being a default that
+ *      `xh-checkouts.local.json` overrides. A comma-separated string is also accepted. The packages
+ *      the record lists and those in the `XH_INLINE_PACKAGES` environment variable are added to
+ *      these. Every peerDependency of an inline package, plus `@xh/hoist` and React, resolves to
  *      a single copy shared with the app - the inline checkout where there is one. Its other
  *      dependencies resolve from its own checkout. Dev-mode only - ignored with a warning when
  *      prodBuild is true.
@@ -193,9 +195,6 @@ async function configureRsbuild(env) {
     rejectUnsupported(env);
 
     const prodBuild = parseFlag(env.prodBuild, false) === true,
-        inlineHoist = !prodBuild && parseFlag(env.inlineHoist, false) === true,
-        // Not parsed for prod builds, where a stray value must not fail the build.
-        inlinePackageSpecs = prodBuild ? [] : parseInlinePackages(env.inlinePackages),
         reactProdMode = prodBuild || parseFlag(env.reactProdMode, false) === true,
         resolveAliases = Object.assign({}, env.resolveAliases),
         buildCache = _.isPlainObject(env.buildCache)
@@ -243,20 +242,31 @@ async function configureRsbuild(env) {
             logMsg(`⚠️  "${oldName}" is deprecated - rename it to "${newName}".`);
         }
     }
+    // Local checkouts, from xh-checkouts.local.json, project config and the environment - see
+    // lib/checkouts.js. Not read for prod builds, where a stray value must not fail the build.
+    // Throws here, before any output, when a checkout is missing.
+    const checkouts = prodBuild
+            ? null
+            : resolveCheckouts({
+                  start: basePath,
+                  inlineHoist: parseFlag(env.inlineHoist, false) === true,
+                  packages: parseInlinePackages(env.inlinePackages)
+              }),
+        inlineHoist = !!checkouts?.hoist;
+
     checkHoistReactVersion(hoistReactPkg, inlineHoist);
     checkRspackVersion(rspack.rspackVersion);
 
-    // Resolve Hoist as either a local checkout (inline) or a downloaded package. Inline mode throws
-    // here, before any output, when the checkout is missing. Symlinks are resolved (a no-op for
-    // flat layouts) so the path matches the real module paths Rspack produces via its default
-    // resolve.symlinks behavior - required for the transpile include below to match under
-    // symlinking package managers (e.g. pnpm).
-    const hoistPath = resolveHoistPath(basePath, inlineHoist);
+    // Resolve Hoist as either a local checkout (inline) or a downloaded package. Symlinks are
+    // resolved (a no-op for flat layouts) so the path matches the real module paths Rspack
+    // produces via its default resolve.symlinks behavior - required for the transpile include
+    // below to match under symlinking package managers (e.g. pnpm).
+    const hoistPath = inlineHoist ? checkouts.hoist.path : resolveHoistPath(basePath, false);
 
     // Plan inline packages - throws here, as above, when a checkout or a required peer is missing.
     const inlinePlan = planInlinePackages({
             appRoot: basePath,
-            specs: inlinePackageSpecs,
+            specs: (checkouts?.packages ?? []).map(it => ({name: it.id, path: it.path})),
             hoistPath,
             inlineHoist
         }),
@@ -277,6 +287,8 @@ async function configureRsbuild(env) {
     if (prodBuild && !_.isEmpty(env.inlinePackages)) {
         logMsg(`⚠️  Inline packages ignored for production builds (${INLINE_PACKAGES_VAR}).`);
     }
+    if (checkouts?.file) logMsg(`📍  Local checkouts from ${checkouts.file}`);
+    checkouts?.warnings.forEach(it => logMsg(`⚠️  ${it}`));
     if (reactProdMode) logMsg('⚛️   React Production mode enabled');
     if (buildCache) logMsg('💾  Persistent build cache enabled');
     if (prodBuild && precompressAssets) logMsg('🗜️   Asset pre-compression enabled');
@@ -284,13 +296,17 @@ async function configureRsbuild(env) {
     logMsg('📚  Key libraries:');
     if (inlineHoist) {
         const branch = gitBranch(hoistPath);
-        logMsg(`  > @xh/hoist INLINE from ${hoistPath}${branch ? ` @ ${branch}` : ''}`);
+        logMsg(
+            `  > @xh/hoist INLINE from ${hoistPath}${branch ? ` @ ${branch}` : ''}` +
+                ` (${checkouts.hoist.source})`
+        );
     } else {
         logMsg(`  > @xh/hoist v${hoistReactPkg.version}`);
     }
     inlinePackages.forEach(({name, path: dir}) => {
-        const branch = gitBranch(dir);
-        logMsg(`  > ${name} INLINE from ${dir}${branch ? ` @ ${branch}` : ''}`);
+        const branch = gitBranch(dir),
+            source = checkouts.packages.find(it => it.id === name)?.source;
+        logMsg(`  > ${name} INLINE from ${dir}${branch ? ` @ ${branch}` : ''} (${source})`);
     });
     logMsg(`  > @xh/hoist-dev-utils v${devUtilsPkg.version}`);
     logMsg(`  > react v${reactPkg.version}`);
@@ -909,7 +925,6 @@ function readCliEnv(processEnv = process.env) {
         XH_APP_BUILD: 'appBuild',
         XH_PROD_BUILD: 'prodBuild',
         XH_INLINE_HOIST: 'inlineHoist',
-        [INLINE_PACKAGES_VAR]: 'inlinePackages',
         XH_REACT_PROD_MODE: 'reactProdMode',
         XH_BUILD_CACHE: 'buildCache',
         XH_MINIFY: 'minify',

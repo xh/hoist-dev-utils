@@ -433,9 +433,7 @@ describe('configureVitest', () => {
         it('fails fast on a missing checkout, as an Error that Vite can report', () => {
             assert.throws(
                 () => configureVitest({appCode: 'x', root: makeApp(), inlinePackages: '@xh/nope'}),
-                e =>
-                    e instanceof Error &&
-                    /Inline package @xh\/nope found no checkout/.test(e.message)
+                e => e instanceof Error && /@xh\/nope found no checkout/.test(e.message)
             );
         });
     });
