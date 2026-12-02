@@ -38,12 +38,11 @@ Two config modules over a small shared core:
   well as the JSDoc - `test/declarations.test.js` compares them with `KNOWN_OPTIONS` and
   `TEST_OPTIONS` in `lib/common.js`.
 - **`lib/hoistCompile.js`** - the one source for what both configs must agree on: Hoist's SWC
-  settings, app identity defaults, the `xh*` defines, the hoist-react path rule and the
+  settings, app identity defaults, the `xh*` defines, the installed hoist-react path and the
   inline-hoist singletons. No bundler API, as for `lib/common.js`.
-- **`lib/inlinePackages.js`** - plans inline mode, for inline Hoist and for companion packages
-  (`XH_INLINE_PACKAGES`): locates each package checkout and picks the one copy of each shared
-  package - peers, `@xh/hoist`, React - that every importer gets. Both configs take their inline
-  aliases from the plan. `resolveHoistPath()` still finds the hoist-react checkout. No bundler API.
+- **`lib/inlinePackages.js`** - plans inline mode for the local checkouts: locates each package
+  checkout and picks the one copy of each shared package - peers, `@xh/hoist`, React - that every
+  importer gets. Both configs take their inline aliases from the plan. No bundler API.
 - **`lib/vitestInlineHoist.mjs`** - a Node resolve hook that `configureVitest()` runs first in
   any inline mode. It sends React and the other shared packages imported from a checkout's
   dependencies to the app's copies.
@@ -59,12 +58,22 @@ Two config modules over a small shared core:
   commands. App builds use `appJson.js` and `fragments.js` for the in-app release notes. The
   `check-changelog` action runs `bin/xh-changelog.js` from its own checkout, so the CLI must stay
   plain Node with no dependencies.
-- **`src/xh-server/`** and **`bin/xh-server.mjs`** - the `xh-server` command, which runs an app's
-  dev servers. Documented in the README section "Dev servers with xh-server". It is the one
-  TypeScript part of the package and has no dependencies. `procs.mts` starts each server in a
-  detached `runner.mts`, which leads the server's process group and records its exit code.
-  `scan.mts` builds the `status` view, and `status --json` is read by other tools, so keep its
-  fields stable.
+- **`packages/hoist-cli/`** - `@xh/hoist-cli`, a second package in this repo with no
+  dependencies. dev-utils depends on it, and the deploy workflows publish both at the same version
+  (`.github/scripts/version-hoist-cli.mjs`). Devs install it globally. It holds:
+  - `lib/checkouts.js` - the one reader of `xh-checkouts.local.json`, the local checkouts a repo
+    builds against. Both configs, `xh-checkouts` and `xh-server` use it. Plain Node. Documented
+    in the README section "Local checkouts".
+  - `lib/checkoutsCli.js` and `bin/xh-checkouts.js` - the `xh-checkouts` command.
+  - `src/xh-server/` and `bin/xh-server.mjs` - the `xh-server` command, which runs an app's dev
+    servers, `rsbuild` and `grails`. Documented in the README section "Dev servers with
+    xh-server". The one TypeScript part of the repo. `procs.mts` starts each server in a detached
+    `runner.mts`, which leads the server's process group and records its exit code. `scan.mts`
+    builds the `status` view, and `status --json` is read by other tools, such as Herdr, so keep
+    its fields stable.
+- **`bin/xh-server.mjs`**, **`bin/xh-checkouts.js`** and **`checkouts.js`** - thin re-exports of
+  `@xh/hoist-cli`, so each app has the commands in `node_modules/.bin` and can import
+  `@xh/hoist-dev-utils/checkouts`.
 
 Key behaviors:
 - Accepts ~30 env parameters from the app's `rsbuild.config.mjs`, with build-time overrides as
@@ -74,9 +83,8 @@ Key behaviors:
 - Transpiles both app code and raw hoist-react TypeScript source via SWC, decorators included
 - Injects `XH.appCode`, `XH.appName`, `XH.appVersion`, `XH.appBuild` via `rspack.DefinePlugin`
 - Parses the consuming app's `CHANGELOG.md` into JSON for runtime access
-- Supports `inlineHoist` mode for local hoist-react development (resolves from sibling directory)
-- Supports `inlinePackages` for local development of companion packages such as
-  `@xh/hoist-chat-kit`, alone or with `inlineHoist`
+- Builds hoist-react and companion packages such as `@xh/hoist-chat-kit` from the local checkouts
+  in the repo's `xh-checkouts.local.json`, in dev mode only
 - Handles CSS/SASS processing, HTML generation, favicon/manifest setup, bundle analysis and
   pre-compressed assets
 
@@ -86,16 +94,17 @@ Key behaviors:
 
 ## Development
 
-The package ships `configureRsbuild.js`, `configureVitest.js`, their `.d.ts` files, `bin/**/*`,
-`lib/**/*` and `static/**/*` as written. The one build step is `pnpm build`, which compiles
-`src/` (xh-server) with `tsc` to the gitignored `dist/`. The publish workflows run it before
-`npm publish`. Node will not strip types under `node_modules`, so the published bin must be
-compiled JS. A local checkout runs `src/` directly, so write it in erasable syntax only and import
-sibling files by their `.mts` names. `pnpm typecheck` checks the types.
+The package ships `configureRsbuild.js`, `configureVitest.js`, `checkouts.js`, their `.d.ts` files,
+`bin/**/*`, `lib/**/*` and `static/**/*` as written. The one build step is `pnpm build`, which
+compiles `packages/hoist-cli/src/` (xh-server) with `tsc` to the gitignored
+`packages/hoist-cli/dist/`. The publish workflows run it before `npm publish`. Node will not strip
+types under `node_modules`, so the published bin must be compiled JS. A local checkout runs `src/`
+directly, so write it in erasable syntax only and import sibling files by their `.mts` names.
+`pnpm typecheck` checks the types.
 
 `pnpm test` runs the `node --test` specs under `test/`, which do not ship. They cover the shared
-compile settings, `configureVitest()`, the option keys in the declarations, the changelog tooling
-and xh-server. Validate a build change by building and running Toolbox.
+compile settings, `configureVitest()`, the option keys in the declarations, the changelog tooling,
+the local checkouts and xh-server. Validate a build change by building and running Toolbox.
 
 **Package manager: pnpm.** `pnpm-lock.yaml` is the source of truth - do not invoke `npm install`
 or `yarn install`, and do not create a `package-lock.json` or `yarn.lock`. The required pnpm
@@ -108,8 +117,8 @@ tree in read-only fashion without reinstalling.
 ```bash
 pnpm install          # Install dependencies
 pnpm test                 # Run the node --test specs under test/
-pnpm build                # Compile src/ (xh-server) to dist/
-pnpm typecheck            # Type-check src/
+pnpm build                # Compile packages/hoist-cli/src/ (xh-server) to its dist/
+pnpm typecheck            # Type-check packages/hoist-cli/src/
 pnpm prettier --check .   # Check formatting
 pnpm prettier --write .   # Fix formatting
 pnpm outdated             # List deps with newer versions than the lockfile / specs allow
@@ -128,6 +137,8 @@ into the app's `node_modules`. Changes take effect immediately.
 - Between releases, the version in `package.json` is the next major as `<major>.0.0-SNAPSHOT`.
   SNAPSHOT versions are major only. The release number is chosen at release time, so do not
   change the SNAPSHOT version for a minor or patch change.
+- `packages/hoist-cli/package.json` holds the same SNAPSHOT version. Change both together. The
+  deploy workflows set both to the published version.
 - `MIN_HOIST_REACT_VERSION` in `lib/common.js` enforces the minimum supported hoist-react
   version ('major[.minor]') with a fail-fast build error. Review on each new major and bump
   whenever a release raises the floor, keeping it in sync with the CHANGELOG's "Requires

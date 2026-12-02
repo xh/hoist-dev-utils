@@ -1,12 +1,28 @@
+### 💥 Breaking Changes
+
+* Local checkouts now come from one gitignored file per repo, `xh-checkouts.local.json`. Both
+  configs reject the removed `inlineHoist` and `inlinePackages` options, and no longer read
+  `XH_INLINE_HOIST`, `XH_HOIST_REACT_PATH` or `XH_INLINE_PACKAGES`. Apps replace their
+  `startWithHoist` and `testWithHoist` scripts and any `runHoistInline` Gradle setup. See the README
+  section "Local checkouts" for the steps.
+
 ### 🎁 New Features
 
-* New `xh-server` command to start, stop, restart and check a Hoist app's local client and Grails
-  server, in the background and with a port pair per worktree. It can run either server inline
-  against a local hoist-react or hoist-core checkout, run companion packages inline, and set the
-  environment of each server. An app can add an `xh-server.json` at its root with an agent login and
-  default variables. See the README section "Dev servers with xh-server".
+* `xh-checkouts.local.json` lists the local checkouts a repo builds against: hoist-react, hoist-core
+  and companion packages. The dev server, Vitest, `xh-checkouts typecheck` and the app's
+  `settings.gradle` all read it. The new `xh-checkouts` command sets, removes and shows entries,
+  installs the checkouts' dependencies and type-checks against them.
+* New `xh-server` command to start, stop, restart and check a Hoist app's local Rsbuild and Grails
+  servers, in the background and with a port pair per worktree. An app can add an `xh-server.json`
+  at its root with an agent login. See the README section "Dev servers with xh-server".
+* Both commands ship in the new `@xh/hoist-cli` package, which devs install globally with
+  `npm install -g @xh/hoist-cli`. Apps also get them through dev-utils.
 
 ### ⚙️ Technical
 
-* xh-server is TypeScript, compiled to `dist/` by `pnpm build` before publishing. The rest of the
-  package is unchanged JS.
+* `@xh/hoist-cli` lives in `packages/hoist-cli` and publishes with dev-utils at the same version.
+  Its xh-server is TypeScript, compiled to `dist/` by `pnpm build` before publishing.
+
+### 📚 Libraries
+
+* @xh/hoist-cli `added @ this release`
