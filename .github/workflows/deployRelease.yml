@@ -80,10 +80,22 @@ jobs:
         - name: Install dependencies
           run: pnpm install --frozen-lockfile
 
-        - name: Set release version in package.json
+        # Compiles @xh/hoist-cli's TypeScript (xh-server) to packages/hoist-cli/dist, which it ships.
+        - name: Build
+          run: pnpm build
+
+        # The same checks as the Test workflow, so nothing publishes untested.
+        - name: Type-check and test
+          run: |
+              pnpm typecheck
+              pnpm test
+
+        - name: Set release version in package.json and packages/hoist-cli
           env:
               VERSION: ${{ inputs.version }}
-          run: npm version --no-git-tag-version "$VERSION"
+          run: |
+              npm version --no-git-tag-version "$VERSION"
+              node .github/scripts/version-hoist-cli.mjs
 
         # Auth is OIDC trusted publishing only (npm >= 11.5.1), with no token fallback - a trusted
         # publisher config that does not match this repo and workflow fails the publish rather
@@ -96,6 +108,12 @@ jobs:
               TAG_FLAG=""
               if [ "$IS_HOTFIX" = "true" ]; then
                   TAG_FLAG="--tag hotfix"
+              fi
+              # @xh/hoist-cli first: dev-utils depends on this exact version of it. A re-run after
+              # a failed dev-utils publish finds it published already.
+              VERSION=$(node -p "require('./package.json').version")
+              if ! npm view "@xh/hoist-cli@$VERSION" version >/dev/null 2>&1; then
+                  (cd packages/hoist-cli && npm publish $TAG_FLAG)
               fi
               npm publish $TAG_FLAG
 

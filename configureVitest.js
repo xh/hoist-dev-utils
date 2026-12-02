@@ -33,12 +33,9 @@ const {
     xhDefines
 } = require('./lib/hoistCompile');
 
-const {
-    INLINE_PACKAGES_VAR,
-    parseInlinePackages,
-    planInlinePackages,
-    replacedAppAliases
-} = require('./lib/inlinePackages');
+const {planInlinePackages, replacedAppAliases} = require('./lib/inlinePackages');
+
+const {resolveCheckouts} = require('@xh/hoist-cli/lib/checkouts');
 
 // Build options a test run cannot honor - warned, then ignored. Every other build option is
 // accepted silently, so an app can pass one `env` object to both configs.
@@ -72,12 +69,15 @@ const HOIST_IMPORT = /^@xh\/hoist(?=\/|$)/;
  * `mergeConfig()`.
  *
  * Wrap the result with `mergeConfig()` to add settings. Note that `mergeConfig()` concatenates
- * arrays, so `include` and `setupFiles` are options here. Requires hoist-react >= 92. Run tests
- * against a local hoist-react checkout with `XH_INLINE_HOIST=true vitest`.
+ * arrays, so `include` and `setupFiles` are options here. Requires hoist-react >= 92.
  *
- * Takes the same `env` object as `configureRsbuild()`. App identity, `baseUrl`, `inlineHoist`,
- * `inlinePackages`, `extraIncludePaths`, `extraExcludePaths`, `resolveAliases` and `swcOptions`
- * apply as in the build. Other build options are ignored - `extraModuleRules` with a warning.
+ * Tests run against the local checkouts in `xh-checkouts.local.json`, as the dev server does -
+ * see the README section "Local checkouts". A checkout's own specs are not collected: `include`
+ * globs match under the root only.
+ *
+ * Takes the same `env` object as `configureRsbuild()`. App identity, `baseUrl`,
+ * `extraIncludePaths`, `extraExcludePaths`, `resolveAliases` and `swcOptions` apply as in the
+ * build. Other build options are ignored - `extraModuleRules` with a warning.
  *
  * @param {Object} env - config passed in from the app's Vitest config.
  * @param {string} env.appCode - as for configureRsbuild(), baked into tests as XH.appCode.
@@ -86,13 +86,6 @@ const HOIST_IMPORT = /^@xh\/hoist(?=\/|$)/;
  * @param {string} [env.appBuild] - as for configureRsbuild(). Defaults to 'UNKNOWN'.
  * @param {string} [env.baseUrl] - as for configureRsbuild(). Defaults to '/api/', where the fake
  *      hoist-core in `@xh/hoist/test-support` serves.
- * @param {boolean} [env.inlineHoist=false] - true to test against a local hoist-react checkout, as
- *      for configureRsbuild() - a sibling at `../../hoist-react`, or the path in the
- *      `XH_HOIST_REACT_PATH` environment variable. Also on when `XH_INLINE_HOIST` is 'true'.
- * @param {(string|string[])} [env.inlinePackages] - companion packages to test from a local
- *      checkout, as for configureRsbuild(). Read from the `XH_INLINE_PACKAGES` environment
- *      variable when not passed. The checkout's own specs are not collected - `include` globs
- *      match under the root only.
  * @param {string[]} [env.extraIncludePaths] - custom packages to compile, as in the build.
  * @param {string[]} [env.extraExcludePaths] - paths not to compile, as in the build.
  * @param {Object} [env.resolveAliases] - module aliases, as in the build. A key ending in `$`
@@ -123,11 +116,12 @@ function configureVitest(env = {}) {
 function createConfig(env) {
     const identity = resolveAppIdentity(env),
         selfHost = parseFlag(env.selfHost, false) === true,
-        inlineHoist =
-            !selfHost &&
-            (parseFlag(env.inlineHoist, false) === true || process.env.XH_INLINE_HOIST === 'true'),
         root = safeRealpath(path.resolve(env.root ?? process.cwd())),
-        hoistPath = selfHost ? root : resolveHoistPath(root, inlineHoist),
+        // Local checkouts from xh-checkouts.local.json, as for the build. hoist-react's own suite
+        // has none.
+        checkouts = selfHost ? null : resolveCheckouts({start: root}),
+        inlineHoist = !!checkouts?.hoist,
+        hoistPath = selfHost ? root : inlineHoist ? checkouts.hoist.path : resolveHoistPath(root),
         toRealPath = p => safeRealpath(path.resolve(root, p)),
         extraIncludePaths = (env.extraIncludePaths || env.babelIncludePaths || []).map(toRealPath),
         extraExcludePaths = (env.extraExcludePaths || env.babelExcludePaths || []).map(toRealPath),
@@ -137,9 +131,7 @@ function createConfig(env) {
         hoistSetup = path.join(hoistPath, 'test-support/setup.ts'),
         inlinePlan = planInlinePackages({
             appRoot: root,
-            specs: selfHost
-                ? []
-                : parseInlinePackages(env.inlinePackages ?? process.env[INLINE_PACKAGES_VAR]),
+            specs: (checkouts?.packages ?? []).map(it => ({name: it.id, path: it.path})),
             hoistPath,
             inlineHoist,
             extraSingletons: INLINE_TEST_SINGLETONS
@@ -155,6 +147,13 @@ function createConfig(env) {
     if (!selfHost && !inlineHoist) checkVitestMajor(root, hoistPath);
     warnIgnoredOptions(env);
     inlinePlan.warnings.forEach(warn);
+    // As the build banner does, say when tests run against local checkouts, and which.
+    if (checkouts?.file) {
+        const ids = [checkouts.hoist, ...checkouts.packages].filter(Boolean).map(it => it.id);
+        console.log(
+            `📍  Local checkouts from ${checkouts.file}: ${ids.join(', ') || 'no npm packages'}`
+        );
+    }
 
     // As in the build, the shared copies win over an app alias for the same package.
     const replacedAliases = replacedAppAliases(env.resolveAliases, inlinePlan.shared);

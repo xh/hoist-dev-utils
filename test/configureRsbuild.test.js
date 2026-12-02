@@ -95,4 +95,26 @@ describe('configureRsbuild', () => {
             assert.equal(target('/apple'), undefined);
         });
     });
+
+    describe('local checkouts', () => {
+        const file = path.join(tmpRoot, 'xh-checkouts.local.json'),
+            checkout = path.join(tmpRoot, 'hoist-react');
+        write(
+            path.join(checkout, 'package.json'),
+            JSON.stringify({name: '@xh/hoist', version: '93.0.0-SNAPSHOT'})
+        );
+        after(() => fs.rmSync(file, {force: true}));
+
+        it('builds Hoist from the checkout that xh-checkouts.local.json lists', async () => {
+            write(file, JSON.stringify({'@xh/hoist': './hoist-react'}));
+            const {resolve} = await configure();
+            assert.equal(resolve.alias['@xh/hoist'], checkout);
+        });
+
+        it('ignores the file for a production build', async () => {
+            write(file, '{oops');
+            await assert.doesNotReject(() => configure({prodBuild: true}));
+            await assert.rejects(() => configure(), /is not valid JSON/);
+        });
+    });
 });

@@ -63,24 +63,20 @@ function makeApp({
     return root;
 }
 
+/** Write the checkouts file of the project that holds an app root. */
+function useCheckouts(root, checkouts) {
+    write(path.join(root, '..', 'xh-checkouts.local.json'), JSON.stringify(checkouts));
+}
+
 const plugin = (config, name) => config.plugins.find(it => it.name === name);
 
 // Keep the env vars the preset sets from leaking between tests.
-const ENV_KEYS = [
-    'TZ',
-    'XH_INLINE_HOIST',
-    'XH_HOIST_REACT_PATH',
-    'XH_INLINE_PACKAGES',
-    'XH_VITEST_PRESET_VERSION',
-    'XH_VITEST_INLINE_HOIST_CFG'
-];
+const ENV_KEYS = ['TZ', 'XH_CHECKOUTS', 'XH_VITEST_PRESET_VERSION', 'XH_VITEST_INLINE_HOIST_CFG'];
 let savedEnv, warnings;
 beforeEach(() => {
     savedEnv = Object.fromEntries(ENV_KEYS.map(k => [k, process.env[k]]));
-    // A developer's own shell may set these.
-    delete process.env.XH_INLINE_HOIST;
-    delete process.env.XH_HOIST_REACT_PATH;
-    delete process.env.XH_INLINE_PACKAGES;
+    // A developer's own shell may set this.
+    delete process.env.XH_CHECKOUTS;
     warnings = [];
     mock.method(console, 'warn', msg => warnings.push(msg));
 });
@@ -241,14 +237,14 @@ describe('configureVitest', () => {
     });
 
     describe('inline hoist', () => {
-        it('turns on with XH_INLINE_HOIST and dedupes only the singletons the app has', () => {
-            process.env.XH_INLINE_HOIST = 'true';
+        it('runs Hoist from the listed checkout and dedupes only the singletons the app has', () => {
             const root = makeApp({
                     checkout: {version: '89.0.0-SNAPSHOT'},
                     deps: [['react'], ['msw'], ['mobx']]
                 }),
-                checkout = path.resolve(root, '../../hoist-react'),
-                {resolve, server, test} = configureVitest({appCode: 'x', root});
+                checkout = path.resolve(root, '../../hoist-react');
+            useCheckouts(root, {'@xh/hoist': '../hoist-react'});
+            const {resolve, server, test} = configureVitest({appCode: 'x', root});
 
             assert.deepEqual(resolve.alias.at(-1).replacement, checkout);
             assert.deepEqual(resolve.dedupe, ['react', 'msw', 'mobx']);
@@ -263,14 +259,14 @@ describe('configureVitest', () => {
             });
         });
 
-        it('uses the checkout named by XH_HOIST_REACT_PATH', () => {
+        it('uses a worktree the checkouts file lists by absolute path', () => {
             const root = makeApp({checkout: {version: '89.0.0'}}),
                 worktree = path.join(tmpRoot, `wt${fixtureCount}`, 'hoist-react');
             writePkg(worktree, {name: '@xh/hoist', version: '90.0.0-SNAPSHOT'});
             write(path.join(worktree, 'test-support', 'setup.ts'));
-            process.env.XH_HOIST_REACT_PATH = worktree;
+            useCheckouts(root, {'@xh/hoist': worktree});
 
-            const {resolve, test} = configureVitest({appCode: 'x', root, inlineHoist: true});
+            const {resolve, test} = configureVitest({appCode: 'x', root});
             assert.equal(resolve.alias.at(-1).replacement, worktree);
             assert.equal(test.setupFiles.at(-1), path.join(worktree, 'test-support/setup.ts'));
         });
@@ -281,14 +277,31 @@ describe('configureVitest', () => {
                     checkout: {version: '89.0.0', ...peer},
                     deps: [['vitest', '5.0.3']]
                 });
-            assert.doesNotThrow(() => configureVitest({appCode: 'x', root, inlineHoist: true}));
+            useCheckouts(root, {'@xh/hoist': '../hoist-react'});
+            assert.doesNotThrow(() => configureVitest({appCode: 'x', root}));
         });
 
-        it('clears the hook settings on a later packaged run', () => {
-            const root = makeApp({checkout: {version: '89.0.0'}});
-            configureVitest({appCode: 'x', root, inlineHoist: true});
-            assert.ok(process.env.XH_VITEST_INLINE_HOIST_CFG);
+        it('logs the checkouts file and its packages, and nothing without one', () => {
+            const root = makeApp({checkout: {version: '89.0.0'}}),
+                logs = [];
+            mock.method(console, 'log', msg => logs.push(msg));
             configureVitest({appCode: 'x', root});
+            assert.deepEqual(logs, []);
+            useCheckouts(root, {'@xh/hoist': '../hoist-react'});
+            configureVitest({appCode: 'x', root});
+            assert.deepEqual(logs, [
+                `📍  Local checkouts from ${path.resolve(root, '..', 'xh-checkouts.local.json')}: @xh/hoist`
+            ]);
+        });
+
+        it('clears the hook settings on a later run with the file switched off', () => {
+            const root = makeApp({checkout: {version: '89.0.0'}});
+            useCheckouts(root, {'@xh/hoist': '../hoist-react'});
+            configureVitest({appCode: 'x', root});
+            assert.ok(process.env.XH_VITEST_INLINE_HOIST_CFG);
+            process.env.XH_CHECKOUTS = 'off';
+            const {resolve} = configureVitest({appCode: 'x', root});
+            assert.deepEqual(resolve.alias, []);
             assert.equal(process.env.XH_VITEST_INLINE_HOIST_CFG, undefined);
         });
     });
@@ -309,12 +322,13 @@ describe('configureVitest', () => {
             write(path.join(dir, 'core', 'ChatModel.spec.ts'));
             return dir;
         }
+        const KIT = {'@xh/hoist-chat-kit': '../hoist-chat-kit'};
 
-        it('turns on with XH_INLINE_PACKAGES, sharing Hoist and peers with the app', () => {
+        it('runs a listed package from its checkout, sharing Hoist and peers with the app', () => {
             const root = makeApp({deps: [['react', '19.3.1'], ['msw']]}),
                 kit = makeKit(root);
             writePkg(root, {name: 'app', dependencies: {'@xh/hoist-chat-kit': '^2'}});
-            process.env.XH_INLINE_PACKAGES = '@xh/hoist-chat-kit';
+            useCheckouts(root, KIT);
 
             const {resolve, server, test} = configureVitest({appCode: 'x', root}),
                 hoistDir = path.join(root, 'node_modules', '@xh', 'hoist');
@@ -340,11 +354,9 @@ describe('configureVitest', () => {
 
         it("compiles the checkout's JS but not its dependencies'", async () => {
             const root = makeApp({deps: [['react', '19.3.1']]}),
-                kit = makeKit(root),
-                swc = plugin(
-                    configureVitest({appCode: 'x', root, inlinePackages: ['@xh/hoist-chat-kit']}),
-                    'xh-swc'
-                ),
+                kit = makeKit(root);
+            useCheckouts(root, KIT);
+            const swc = plugin(configureVitest({appCode: 'x', root}), 'xh-swc'),
                 js = 'export const x = 1;',
                 compiled = async file => (await swc.transform(js, file)) !== null;
             assert.ok(await compiled(path.join(kit, 'core/a.js')), 'checkout JS');
@@ -355,13 +367,9 @@ describe('configureVitest', () => {
         it('combines with inline Hoist, sending the kit to the Hoist checkout', () => {
             const root = makeApp({checkout: {version: '91.0.0-SNAPSHOT'}, deps: [['react']]}),
                 kit = makeKit(root),
-                checkout = path.resolve(root, '../../hoist-react'),
-                {resolve, server} = configureVitest({
-                    appCode: 'x',
-                    root,
-                    inlineHoist: true,
-                    inlinePackages: '@xh/hoist-chat-kit'
-                });
+                checkout = path.resolve(root, '../../hoist-react');
+            useCheckouts(root, {'@xh/hoist': '../hoist-react', ...KIT});
+            const {resolve, server} = configureVitest({appCode: 'x', root});
             assert.equal(resolve.alias.at(-1).replacement, checkout);
             assert.deepEqual(server.fs.allow, [root, checkout, kit, devUtilsDir]);
             assert.deepEqual(JSON.parse(process.env.XH_VITEST_INLINE_HOIST_CFG).fromDirs, [
@@ -376,12 +384,9 @@ describe('configureVitest', () => {
                 mobx = path.join(hoistDir, 'node_modules', 'mobx');
             writePkg(mobx, {name: 'mobx', version: '6.15.0'});
             makeKit(root, {peerDependencies: {'@xh/hoist': '*', mobx: '^6'}});
+            useCheckouts(root, KIT);
 
-            const {resolve} = configureVitest({
-                appCode: 'x',
-                root,
-                inlinePackages: '@xh/hoist-chat-kit'
-            });
+            const {resolve} = configureVitest({appCode: 'x', root});
             assert.ok(resolve.alias.some(it => it.find === 'mobx' && it.replacement === mobx));
             assert.ok(!resolve.dedupe.includes('mobx'));
             assert.deepEqual(JSON.parse(process.env.XH_VITEST_INLINE_HOIST_CFG).singletons.at(-1), {
@@ -390,17 +395,18 @@ describe('configureVitest', () => {
             });
         });
 
-        it('warns on a peer range the app misses, and ignores the variable for selfHost', () => {
+        it('warns on a peer range the app misses, and ignores the file for selfHost', () => {
             const root = makeApp({deps: [['react', '18.3.1']]});
             makeKit(root);
-            configureVitest({appCode: 'x', root, inlinePackages: '@xh/hoist-chat-kit'});
+            useCheckouts(root, KIT);
+            configureVitest({appCode: 'x', root});
             assert.ok(
                 warnings.some(it => /wants react "\^19.0.0", but the app will run 18/.test(it))
             );
 
             const hoistRoot = makeApp({hoist: null, apps: null});
             write(path.join(hoistRoot, 'test-support', 'setup.ts'));
-            process.env.XH_INLINE_PACKAGES = '@xh/not-there';
+            useCheckouts(hoistRoot, {'@xh/not-there': '../nope'});
             assert.doesNotThrow(() =>
                 configureVitest({appCode: 'x', root: hoistRoot, selfHost: true})
             );
@@ -408,13 +414,13 @@ describe('configureVitest', () => {
 
         it('replaces an app alias for a shared package, with a warning', () => {
             const root = makeApp({deps: [['react']]}),
-                kit = makeKit(root),
-                {resolve} = configureVitest({
-                    appCode: 'x',
-                    root,
-                    inlinePackages: '@xh/hoist-chat-kit',
-                    resolveAliases: {'@xh/hoist-chat-kit': '/old/hack', other: '/o'}
-                });
+                kit = makeKit(root);
+            useCheckouts(root, KIT);
+            const {resolve} = configureVitest({
+                appCode: 'x',
+                root,
+                resolveAliases: {'@xh/hoist-chat-kit': '/old/hack', other: '/o'}
+            });
             assert.deepEqual(
                 resolve.alias.filter(it => it.find === '@xh/hoist-chat-kit'),
                 [{find: '@xh/hoist-chat-kit', replacement: kit}]
@@ -423,19 +429,12 @@ describe('configureVitest', () => {
             assert.ok(warnings.some(it => it.includes('App alias "@xh/hoist-chat-kit" replaced')));
         });
 
-        it("reads XH_INLINE_PACKAGES='false' as off, as the build does", () => {
-            process.env.XH_INLINE_PACKAGES = 'false';
-            const {resolve} = configureVitest({appCode: 'x', root: makeApp()});
-            assert.deepEqual(resolve.alias, []);
-            assert.equal(process.env.XH_VITEST_INLINE_HOIST_CFG, undefined);
-        });
-
         it('fails fast on a missing checkout, as an Error that Vite can report', () => {
+            const root = makeApp();
+            useCheckouts(root, {'@xh/nope': '../nope'});
             assert.throws(
-                () => configureVitest({appCode: 'x', root: makeApp(), inlinePackages: '@xh/nope'}),
-                e =>
-                    e instanceof Error &&
-                    /Inline package @xh\/nope found no checkout/.test(e.message)
+                () => configureVitest({appCode: 'x', root}),
+                e => e instanceof Error && /@xh\/nope: .*nope does not exist/.test(e.message)
             );
         });
     });
@@ -459,8 +458,9 @@ describe('configureVitest', () => {
 
         it('on an inline checkout without the test kit', () => {
             const root = makeApp({checkout: {version: '88.0.0'}, kit: false});
+            useCheckouts(root, {'@xh/hoist': '../hoist-react'});
             assert.throws(
-                () => configureVitest({appCode: 'x', root, inlineHoist: true}),
+                () => configureVitest({appCode: 'x', root}),
                 /^Error: Inline hoist-react at .*hoist-react has no test-support\/setup\.ts/
             );
         });

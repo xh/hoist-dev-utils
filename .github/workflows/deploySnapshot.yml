@@ -58,11 +58,24 @@ jobs:
         - name: Install dependencies
           run: pnpm install --frozen-lockfile
 
+        # Compiles @xh/hoist-cli's TypeScript (xh-server) to packages/hoist-cli/dist, which it ships.
+        - name: Build
+          run: pnpm build
+
+        # The same checks as the Test workflow, so nothing publishes untested.
+        - name: Type-check and test
+          run: |
+              pnpm typecheck
+              pnpm test
+
         - name: Prepare snapshot version
           id: snapshot
           uses: ./.github/actions/prepare-npm-snapshot-version
           with:
               version: ${{ inputs.version }}
+
+        - name: Version @xh/hoist-cli to match
+          run: node .github/scripts/version-hoist-cli.mjs
 
         # List the unreleased changelog fragments in the published CHANGELOG.md. Not committed.
         - name: Add unreleased changelog entries
@@ -72,5 +85,8 @@ jobs:
         # publisher config that does not match this repo and workflow fails the publish rather
         # than npm silently publishing with a long-lived token. npm attaches provenance itself
         # under trusted publishing, so there is no `--provenance` flag.
-        - name: Publish snapshot to npm
-          run: npm publish --tag next
+        # @xh/hoist-cli first: dev-utils depends on this exact version of it.
+        - name: Publish snapshots to npm
+          run: |
+              (cd packages/hoist-cli && npm publish --tag next)
+              npm publish --tag next

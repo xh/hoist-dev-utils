@@ -11,23 +11,29 @@
     "author": "Extremely Heavy Industries, Inc.",
     "license": "Apache-2.0",
     "bin": {
-        "xh-changelog": "bin/xh-changelog.js"
+        "xh-changelog": "bin/xh-changelog.js",
+        "xh-checkouts": "bin/xh-checkouts.js",
+        "xh-server": "bin/xh-server.mjs"
     },
     "files": [
         "bin/**/*",
-        "configureRsbuild.js",
+        "checkouts.d.ts",
+        "checkouts.js",
         "configureRsbuild.d.ts",
-        "configureVitest.js",
+        "configureRsbuild.js",
         "configureVitest.d.ts",
+        "configureVitest.js",
         "lib/**/*",
         "static/**/*"
     ],
     "scripts": {
-        "test": "node --test \"test/**/*.test.js\"",
+        "build": "tsc -p packages/hoist-cli",
+        "typecheck": "tsc -p packages/hoist-cli --noEmit",
+        "test": "node --test \"test/**/*.test.{js,mts}\"",
         "changelog": "node bin/xh-changelog.js"
     },
     "engines": {
-        "node": ">=22.15.0"
+        "node": ">=22.18.0"
     },
     "dependencies": {
         "@rsbuild/core": "2.3.6",
@@ -38,6 +44,7 @@
         "@types/react": "^19.3.3",
         "@types/react-dom": "^19.3.0",
         "@xh/eslint-config": "^8.2.0",
+        "@xh/hoist-cli": "workspace:*",
         "lodash": "^4.18.1",
         "remove-markdown": "~0.8.3",
         "sass-embedded": "^1.108.2",
@@ -45,8 +52,10 @@
         "type-fest": "^6.0.3"
     },
     "devDependencies": {
+        "@types/node": "~22.20.7",
         "changelog-parser": "4.1.0",
-        "prettier": "^3.10.1"
+        "prettier": "^3.10.1",
+        "typescript": "~7.0.2"
     },
     "packageManager": "pnpm@12.23.0"
 }

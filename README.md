@@ -50,7 +50,6 @@ export default ({envMode}) =>
         favicon: './public/favicon.svg',
         devServerOpenPage: 'app/',
         prodBuild: envMode === 'prod',
-        inlineHoist: envMode === 'inlineHoist',
         ...readCliEnv()
     });
 ```
@@ -59,8 +58,7 @@ Run with `rsbuild dev` / `rsbuild build --env-mode prod`. Build-time options rea
 `configureRsbuild()` in three layers (Rsbuild's CLI has no `--env key=value` flag, and its own
 `--env` means something else):
 
-1. **Mode** - `--env-mode prod` / `--env-mode inlineHoist`, mapped in the app's config onto
-   `prodBuild` / `inlineHoist` as above.
+1. **Mode** - `--env-mode prod`, mapped in the app's config onto `prodBuild` as above.
 2. **CI overrides** - `XH_*` environment variables mapped by `readCliEnv()`, e.g.
    `XH_APP_VERSION=1.2.3 XH_APP_BUILD=abc123 rsbuild build --env-mode prod`.
 3. **Per-mode and per-developer defaults** - the same `XH_*` variables in dotenv files, which
@@ -86,8 +84,7 @@ root `/` still redirects to `devServerOpenPage`.
 Typical `package.json` scripts:
 
 ```json
-"start": "pnpm install && rsbuild dev",
-"startWithHoist": "(cd ${XH_HOIST_REACT_PATH:-../../hoist-react} && pnpm install) && pnpm install && rsbuild dev --env-mode inlineHoist",
+"start": "pnpm install && xh-checkouts install && rsbuild dev",
 "build": "rsbuild build --env-mode prod",
 "buildAndAnalyze": "cross-env RSDOCTOR=true rsbuild build --env-mode prod"
 ```
@@ -105,118 +102,141 @@ and build with `RSDOCTOR=true`, and Rsbuild registers and launches
 See the [Hoist React docs](https://github.com/xh/hoist-react/blob/develop/docs/build-and-deploy-app.md)
 for step-by-step details on the build process.
 
-### Inline Hoist
+### Upgrading
 
-Inline mode builds the app against a local hoist-react checkout in place of the installed package,
-so a library change shows up in the app as you make it. By default the checkout is a sibling of the
-app's repo, at `../../hoist-react` from `client-app`.
+Each major release with breaking changes has upgrade notes in
+[`docs/upgrade-notes/`](docs/upgrade-notes/), linked from its Breaking Changes in the
+[CHANGELOG](CHANGELOG.md).
 
-Set `XH_HOIST_REACT_PATH` to an absolute path to use another checkout. This is how a git worktree of
-an app runs against a worktree of hoist-react on a paired branch:
+## Local checkouts
 
-```bash
-XH_HOIST_REACT_PATH=~/dev/hoist-react-worktrees/my-feature pnpm startWithHoist
+A local checkout replaces an installed package with your copy of its source, so a change to a
+library shows up in the app as you make it. This works for hoist-react, hoist-core and companion
+packages such as `@xh/hoist-chat-kit` or a client library built on Hoist.
+
+Each repo lists its checkouts in one file at its root, `xh-checkouts.local.json`. It maps a package
+id to a checkout path, relative to the file:
+
+```json
+{
+    "@xh/hoist": "../hoist-react-worktrees/my-feature",
+    "io.xh:hoist-core": "../hoist-core",
+    "@xh/hoist-chat-kit": "../hoist-chat-kit"
+}
 ```
 
-Set it in the shell, not in a dotenv file. The `startWithHoist` and `testWithHoist` scripts read it
-to install the checkout's dependencies, and Rsbuild's dotenv files do not reach them. Vitest does not
-load dotenv files either. A tool such as direnv or mise can set it per worktree.
+An id is an npm package name, or a Gradle `group:name` for a Grails library. The file is local to
+one machine, so keep it out of git. Every tool that builds the app reads the same file:
 
-Inline mode fails fast when the path holds no hoist-react checkout. The Rsbuild build banner shows
-the path and branch it builds from.
+| Reader | What it does with the file |
+|---|---|
+| `rsbuild dev` | Builds each npm package from its checkout |
+| `vitest` | Runs the tests against each npm checkout, as the dev server does |
+| `xh-checkouts typecheck` | Type-checks against each npm checkout |
+| `settings.gradle` | Includes each Gradle checkout, with the block below |
+| `xh-server status` | Reports the file, and the checkouts each server started with |
 
-### Inline packages
+Production builds ignore the file. Set `XH_CHECKOUTS=off` to ignore it for one run.
 
-Inline packages extend inline mode to Hoist companion packages that ship as source, such as
-`@xh/hoist-chat-kit`, `@xh/package-template` or a client library built on hoist-react. The build
-runs a local checkout of the package in place of the installed copy, so a change to the package
-shows up in the app as you make it.
+### Edit the checkouts
 
-Set `XH_INLINE_PACKAGES` to a comma-separated list of package names. Add `=/abs/path` to a name to
-use a checkout at that path, which cannot contain a comma. Without a path, the checkout is a sibling
-of the app's repo, named for the package without its scope:
+Use `xh-checkouts` from `@xh/hoist-cli`. Each app has it in `client-app/node_modules/.bin`,
+through dev-utils. Run it from anywhere in the repo, or pass `--dir <folder>`.
 
-```bash
-# ../../hoist-chat-kit from client-app
-XH_INLINE_PACKAGES=@xh/hoist-chat-kit pnpm start
-
-# A worktree, together with inline Hoist
-XH_INLINE_PACKAGES=@xh/hoist-chat-kit=$HOME/dev/hoist-chat-kit-worktrees/my-feature pnpm startWithHoist
+```sh
+xh-checkouts set hoist-react                 # the default checkout, see below
+xh-checkouts set @xh/hoist-chat-kit ../hoist-chat-kit-worktrees/my-feature
+xh-checkouts remove hoist-react              # back to the installed release
+xh-checkouts show                            # each checkout, its path and its branch
 ```
 
-`readCliEnv()` maps the variable onto the `inlinePackages` option, and `configureVitest()` reads it
-too. An app config needs no change. Set it in the shell. A dotenv file reaches the build but not
-Vitest. Production builds ignore it, with a warning.
+`hoist-react` and `hoist-core` stand for the ids `@xh/hoist` and `io.xh:hoist-core`. Without a path,
+`set` uses a paired worktree: in a worktree `<repo>-worktrees/<name>`, the library's worktree
+`<lib>-worktrees/<name>` beside it, if it exists. Otherwise it uses the sibling `<lib>` of the main
+checkout. `set` checks that the path holds the package, and fails with one line if it does not.
+
+A running dev server keeps the checkouts it started with. Restart it after a change.
+
+The file belongs to one checkout of the app, so every person or agent that works in that checkout
+shares it. A change one of them makes applies to the next start or restart by any of them. To work
+against different library checkouts at the same time, give each its own worktree of the app.
+
+### Set up an app
+
+1. Add `xh-checkouts.local.json` and `client-app/tsconfig.local.json` to `.gitignore`.
+2. Install the checkouts' dependencies in the `start` script, and add a script to type-check
+   against them:
+
+   ```json
+   "start": "pnpm install && xh-checkouts install && rsbuild dev",
+   "typecheck:local": "xh-checkouts typecheck"
+   ```
+
+3. Read the Gradle checkouts in `settings.gradle`:
+
+   ```groovy
+   // Build against the local checkouts in xh-checkouts.local.json.
+   def checkouts = file('xh-checkouts.local.json')
+   if (checkouts.exists() && !'off'.equalsIgnoreCase(System.getenv('XH_CHECKOUTS'))) {
+       new groovy.json.JsonSlurper().parse(checkouts).each { id, path ->
+           if (id.contains(':')) {
+               includeBuild(file(path))
+               gradle.ext.xhCheckouts = true
+           }
+       }
+   }
+   ```
+
+   Gradle then builds the checkout in place of the published artifact with the same `group:name`.
+   If `build.gradle` locks dependencies, skip the strict lock when a checkout is included, as with
+   `if (!gradle.ext.has('xhCheckouts'))`.
+
+To move an app from the old `startWithHoist` scripts and `inlineHoist` option, see the
+[v17 upgrade notes](docs/upgrade-notes/v17-upgrade-notes.md).
+
+`xh-checkouts install` runs `pnpm install` in each npm checkout, or yarn or npm where the
+checkout's lockfile says so. It does nothing when the file lists no npm checkouts.
+
+`xh-checkouts typecheck` writes `tsconfig.local.json` and runs the project's `tsc` with it. That
+file extends `tsconfig.json` and maps each npm checkout in `paths`. It also carries over the base
+config's `paths` and `references`, because `extends` does not inherit them. Keep a plain `tsc` for
+commit hooks and CI, so a check there never passes against code that has no release.
+
+### How the build shares packages
 
 A checkout installs its own dependencies, which hold a second copy of Hoist and React for its tests
 and type checks. Two copies of either break the app, so the build shares one copy of these with the
 app:
 
-- every `peerDependency` of an inline package
-- `@xh/hoist`, from the inline hoist-react checkout under inline Hoist
+- every `peerDependency` of a checkout
+- `@xh/hoist`, from the hoist-react checkout when the file lists one
 - React, react-dom and ag-Grid, if the app has them
 
-A shared package resolves to an inline checkout if it is one, else to the app's copy. A peer that
-the app does not install resolves to Hoist's own copy. All other dependencies of the package resolve
-from its checkout, as its lockfile lays them out. A companion package must declare Hoist, React and
-any other library it shares with the app as `peerDependencies`.
+A shared package resolves to a checkout if it is one, else to the app's copy. A peer that the app
+does not install resolves to Hoist's own copy. All other dependencies of the package resolve from
+its checkout, as its lockfile lays them out. A companion package must declare Hoist, React and any
+other library it shares with the app as `peerDependencies`.
 
 The build fails fast if a checkout is missing, holds another package, has no `node_modules`, or
 lacks a required peer. It warns if a peer range does not match the version the app runs, or if a
 shared library is under `dependencies`. The build banner shows the path and branch of each checkout
 and the packages it shares.
 
-Bundler aliases do not reach `tsc` or the IDE, which still read the installed package's types. To
-type-check against the checkout, add a `paths` entry for the package to the app's `tsconfig.json`,
-as for inline Hoist. Do not commit it.
-
-```json
-"paths": {
-    "@xh/hoist-chat-kit/*": ["../../hoist-chat-kit/*"]
-}
-```
-
 The build aliases each shared package to its directory, which bypasses the `exports` map in that
 package's `package.json`. The directory then resolves through its `main`, `module` or `browser`
 field. React, react-dom, ag-Grid and Hoist resolve correctly this way. A peer that has no such
 field, or maps subpaths only through `exports`, fails to resolve, and the build reports the error.
-Inline Hoist has the same limit.
 
 An app alias for a shared package, such as an older hand-written alias to a checkout, gives way to
-the shared copy, under inline Hoist too. The build and `configureVitest()` log a warning that names
-it.
+the shared copy. The build and `configureVitest()` log a warning that names it.
 
 Rsbuild compiles TypeScript from any directory, `node_modules` included. An installed companion
 package that ships only TypeScript therefore needs no `extraIncludePaths` entry. Add one only for a
 package that also ships plain `.js` source.
 
-### Migrating from v15 (webpack)
-
-Dev-utils 16 is Rsbuild only - `configureWebpack()` is gone. To move an app:
-
-1. Take `@xh/hoist-dev-utils` 16 **and `@xh/hoist` 88 together, in one commit** - v16 emits TC39
-   (`2023-11`) decorators and v88 is the first hoist-react written against them. See hoist-react's
-   v88 upgrade notes for the app-side codemods (`accessor` keywords, `makeObservable(this)`
-   removal, `@persist` ordering). Under pnpm, replace the `webpack`, `webpack-cli` and
-   `webpack-dev-server` entries in `publicHoistPattern` with `@rsbuild/core`.
-2. Replace `webpack.config.js` with an `rsbuild.config.mjs` as above. Options carry over 1:1,
-   except: `babelPresetEnvOptions` becomes `swcOptions`, `terserOptions` becomes `minifyOptions`,
-   `stats` / `infrastructureLoggingLevel` become `logLevel`, `babelIncludePaths` /
-   `babelExcludePaths` become `extraIncludePaths` / `extraExcludePaths` (old names still accepted,
-   with a deprecation warning), and `devServerOptions.proxy` entries use http-proxy-middleware v3
-   names (`pathFilter`, not `context`). `analyzeBundles` has no replacement option and is rejected -
-   drop it and use Rsdoctor as above. The renamed options are rejected too, each with a pointer to
-   its replacement, so nothing carries over silently.
-3. Update scripts: `webpack-dev-server` becomes `rsbuild dev`, `webpack --env prodBuild` becomes
-   `rsbuild build --env-mode prod`, `--env inlineHoist` becomes `--env-mode inlineHoist`, and
-   `--no-live-reload` becomes `XH_DEV_LIVE_RELOAD=false` (a gitignored `.env.local` is the place
-   for it). Drop the `NODE_OPTIONS=--max_old_space_size=3072` bump - it is no longer needed.
-4. Update CI: `pnpm build --env appVersion="$VERSION" --env appBuild="$TAG"` becomes
-   `XH_APP_VERSION="$VERSION" XH_APP_BUILD="$TAG" pnpm build`.
-5. Build and compare. Output lands in `build/` with the same layout (JS and CSS at the root, media
-   under `static/media`, per-app `index.html` and `public/<app>/manifest.json`), plus `.br` / `.gz`
-   twins of compressible assets. Chunk boundaries differ from webpack's, so per-file names and sizes
-   will not line up.
+For a project's own Node scripts, `@xh/hoist-dev-utils/checkouts.js` exports `checkoutPath(id)`.
+It returns the checkout's path, or null for an installed package. Keep the `.js` in the import: an
+ES module needs the full file name, as the package has no `exports` map.
 
 ## Unit tests with Vitest
 
@@ -237,8 +257,7 @@ pnpm warns about any version outside those ranges. Then add scripts:
 ```json
 "scripts": {
     "test": "vitest run",
-    "test:watch": "vitest",
-    "testWithHoist": "(cd ${XH_HOIST_REACT_PATH:-../../hoist-react} && pnpm install) && pnpm install && XH_INLINE_HOIST=true vitest"
+    "test:watch": "vitest"
 }
 ```
 
@@ -270,7 +289,7 @@ warns about keys it does not know.
 | Option | In tests |
 |---|---|
 | `appCode` (required), `appName`, `appVersion`, `appBuild`, `baseUrl` | Set in `XH`, with the build defaults |
-| `inlineHoist`, `inlinePackages`, `extraIncludePaths`, `extraExcludePaths`, `resolveAliases`, `swcOptions` | As in the build. An alias value that starts with `.` is relative to the root. `swcOptions` drops any `env` key, which SWC rejects with `jsc.target`. |
+| `extraIncludePaths`, `extraExcludePaths`, `resolveAliases`, `swcOptions` | As in the build. An alias value that starts with `.` is relative to the root. `swcOptions` drops any `env` key, which SWC rejects with `jsc.target`. |
 | `extraModuleRules` | Ignored, with a warning. Rspack rules cannot run under Vite. |
 | Other build options | Ignored |
 | `root` | Project root. Default: the current directory. |
@@ -295,20 +314,117 @@ A run with `--no-isolate`, or in the `vmThreads` or `vmForks` pool, fails, becau
 boots its own `XH`. If the installed `@xh/hoist` declares a `vitest` peer dependency, the preset also
 fails on a Vitest major outside that range.
 
-`XH_INLINE_HOIST=true` (or `inlineHoist: true`) runs the app's tests against a local hoist-react
-checkout, as `startWithHoist` does for the dev server. See [Inline Hoist](#inline-hoist) for how the
-checkout is found. The preset aliases
-`@xh/hoist` to the checkout. It dedupes React, ag-Grid, msw, React Testing Library and MobX to the
-app's own copies, if the app has them. A Node resolve hook does the same for the checkout's
-dependencies, which Vitest loads outside Vite. Inline mode works under pnpm. It is untested under
-yarn and npm.
-
-`XH_INLINE_PACKAGES` (or `inlinePackages`) runs the tests against local checkouts of companion
-packages, with the shared copies described in [Inline packages](#inline-packages). The preset does
-not collect a checkout's own specs, because `include` globs match under the project root only.
+Tests run against the [local checkouts](#local-checkouts) in `xh-checkouts.local.json`, as the
+dev server does. With a hoist-react checkout, the preset aliases `@xh/hoist` to it. It dedupes
+React, ag-Grid, msw, React Testing Library and MobX to the app's own copies, if the app has them. A
+Node resolve hook does the same for the checkouts' dependencies, which Vitest loads outside Vite.
+This works under pnpm. It is untested under yarn and npm. The preset does not collect a checkout's
+own specs, because `include` globs match under the project root only.
 
 The name matches Vitest's own `configureVitest` plugin hook. The two are unrelated: this one is a
 config factory, like `configureRsbuild()`.
+
+## Dev servers with xh-server
+
+`xh-server` runs a Hoist app's two local dev servers: Rsbuild, through the app's `start` script in
+`client-app`, and Grails, through `./gradlew bootRun`. It starts each one in the background, so it
+outlives the shell or agent that started it, and logs its output to a file. Each app checkout or
+worktree gets its own port pair: the first free of 3000/8080, 3001/8081 and so on. Rsbuild proxies
+to the Grails server of its own pair.
+
+It works for any repo or worktree with a Grails `build.gradle` at its root and a
+`client-app/package.json` on `@xh/hoist`, set up for [local checkouts](#local-checkouts). It runs
+on macOS and Linux. Windows may work, but nobody has tested it.
+
+### Install
+
+`xh-server` and `xh-checkouts` ship in `@xh/hoist-cli`, a package with no dependencies. Install it
+once per machine to put both commands on your `PATH`:
+
+```sh
+npm install -g @xh/hoist-cli
+```
+
+A Node version manager such as nvm keeps global packages per Node version, so install it again
+after you switch versions. Each app also has both commands in `client-app/node_modules/.bin`,
+through dev-utils, at the version the app uses. Run them from anywhere in the app, or pass
+`--dir <folder>`.
+
+### Commands
+
+```sh
+xh-server status [--all] [--json]     # this app's stack, or every stack with --all
+xh-server start [rsbuild|grails]      # start what is not running, and return at once
+xh-server wait [rsbuild|grails]       # wait until up. Fails fast if a server exits.
+xh-server restart [rsbuild|grails]
+xh-server stop [rsbuild|grails]
+xh-server logs rsbuild|grails [-n 80] [--grep RE] [-f]   # -f streams new lines, across restarts
+```
+
+Leave out `rsbuild` or `grails` to act on both. `xh-server --help` lists every option. The main
+ones:
+
+| Option | Effect |
+|--------|--------|
+| `--agent-login` | Run Grails with the app's throwaway agent login. |
+| `--grails-env KEY=VAL` | Set a variable for Grails, for that run only. |
+| `--rsbuild-env KEY=VAL` | Set a variable for Rsbuild, for that run only, for example `XH_DEV_LAZY_COMPILATION=false`. |
+| `--owner ID` | Tag the servers with who started them. `XH_SERVER_OWNER` sets it when the flag is not given. |
+
+`restart` keeps each setting a server last ran with unless a flag changes it. Each has a `--no-`
+form to drop it. `start` uses only the flags given.
+
+Both servers build against the checkouts in `xh-checkouts.local.json`. To change them, run
+`xh-checkouts set` or `remove`, then `xh-server restart`.
+
+A tool that groups servers by who started them, such as an agents panel, can set
+`XH_SERVER_OWNER` in each agent's shell. A start with no owner, such as one from a status bar,
+keeps the stack's last owner.
+
+Every Grails server runs with `APP_<APP>_MULTI_INSTANCE_ENABLED=false`, so two local servers of
+one app never join one Hazelcast cluster.
+
+### App settings
+
+An app can add an `xh-server.json` at its repo root, to set up `--agent-login`:
+
+```json
+{
+    "agentLogin": {
+        "user": "agent@xh.io",
+        "password": "localDevOnly",
+        "note": "in-memory H2 db, no OAuth",
+        "grailsEnv": {"APP_TOOLBOX_USE_H2": "true", "APP_TOOLBOX_OAUTH_PROVIDER": "NONE"}
+    }
+}
+```
+
+`grailsEnv` holds the Grails settings the login needs. xh-server adds the hoist-core bootstrap
+admin variables from `user` and `password`. It fails on any other key. Status output shows these
+values, so the file must hold no secrets.
+
+### State and logs
+
+xh-server keeps a folder per stack under `~/.local/state/xh-server/stacks` (`$XDG_STATE_HOME` if
+set, `%LOCALAPPDATA%` on Windows, or `XH_SERVER_STATE_DIR`). It holds each server's state and its
+log. `status --all` reads every folder, so it lists the stacks of all checkouts and worktrees.
+
+It also finds servers started some other way, such as from IntelliJ, if they listen on a port in
+3000-3009 or 8080-8089. It counts a Java process as Grails and an Rsbuild or webpack process as
+Rsbuild, and ignores anything else on those ports. This needs `lsof` or `ss`. `status` marks
+these servers as external. You can stop them, but `restart` and `logs` do not work for them.
+
+If an app folder is deleted while its servers run, such as a removed worktree, `status` marks the
+stack as an orphan. Pass the old path to stop it: `xh-server stop --dir <path>`.
+
+`status --json` gives each stack's `root`, `app`, `name`, `orphan` and `agentLoginAvailable`. It
+also gives the checkouts file as `record`, each entry with `id`, `path`, `branch` and `problem`, and
+`recordProblem` when the file cannot be read. `defaults` gives the `path` and any `problem` of what
+`xh-checkouts set` would pick for `@xh/hoist` and `io.xh:hoist-core`. Each server, under `rsbuild`
+and `grails`, has its `state`, `port`, `pid`, `external`, `startedAt`, `env`, `owner`, `log`,
+`exitCode` and `stoppedByRequest`, plus `checkouts`: the `id`, `path` and `branch` of each checkout
+it started with. Grails adds `agentLogin`. Other tools read this output, so keep these fields
+stable.
 
 ## Favicons
 
@@ -581,6 +697,14 @@ This repo itself is managed with [pnpm](https://pnpm.io) - run `pnpm install` to
 dependencies. The `packageManager` field in `package.json` pins the exact pnpm version. Install
 any recent pnpm (see [pnpm.io/installation](https://pnpm.io/installation)), and it switches to the
 pinned version automatically. Run `pnpm test` for the `node --test` specs under `test/`.
+
+`@xh/hoist-cli` lives in `packages/hoist-cli`, a pnpm workspace package. dev-utils depends on it,
+and the deploy workflows publish both at the same version. Its resolver for local checkouts,
+`lib/checkouts.js`, is plain Node, which the build configs also load. `xh-server` is TypeScript
+under `src/`. `pnpm build` compiles it to `dist/`, which the publish workflows do before
+`npm publish`. A linked checkout needs no build: `bin/xh-server.mjs` runs the `src/` files, and
+Node strips their types. Both packages need Node 22.18 or later. Keep the sources to erasable syntax, so no
+enums, namespaces or parameter properties. Run `pnpm typecheck` to check the types.
 
 ------------------------------------------
 
