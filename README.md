@@ -157,6 +157,10 @@ checkout. `set` checks that the path holds the package, and fails with one line 
 
 A running dev server keeps the checkouts it started with. Restart it after a change.
 
+The file belongs to one checkout of the app, so every person or agent that works in that checkout
+shares it. A change one of them makes applies to the next start or restart by any of them. To work
+against different library checkouts at the same time, give each its own worktree of the app.
+
 ### Set up an app
 
 1. Add `xh-checkouts.local.json` and `client-app/tsconfig.local.json` to `.gitignore`.
