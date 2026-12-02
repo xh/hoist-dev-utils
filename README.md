@@ -197,7 +197,7 @@ A running dev server keeps the checkouts it started with. Restart it after a cha
    ```groovy
    // Build against the local checkouts in xh-checkouts.local.json.
    def checkouts = file('xh-checkouts.local.json')
-   if (checkouts.exists() && System.getenv('XH_CHECKOUTS') != 'off') {
+   if (checkouts.exists() && !'off'.equalsIgnoreCase(System.getenv('XH_CHECKOUTS'))) {
        new groovy.json.JsonSlurper().parse(checkouts).each { id, path ->
            if (id.contains(':')) {
                includeBuild(file(path))

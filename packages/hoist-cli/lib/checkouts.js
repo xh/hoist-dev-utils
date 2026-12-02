@@ -74,14 +74,16 @@ function inspectCheckouts({start, env = process.env}) {
             ret.problem = `${file} maps "${id}" to ${JSON.stringify(p)}, which is not a path.`;
             return ret;
         }
-        const abs = realpath(path.resolve(repo, expandHome(p)));
+        const abs = realpath(path.resolve(repo, p));
         ret.entries.push({id, path: abs, problem: checkoutProblem(id, abs)});
     }
     return ret;
 }
 
 /**
- * The checkouts for a build, test run or tool. Throws a one-line message for the first problem.
+ * The checkouts for a build, test run or tool. Throws a one-line message for the first problem
+ * with the file or an npm entry. A Gradle entry with a problem is left out: only Gradle reads it,
+ * and reports it there.
  *
  * @returns {{repo: string, file: ?string, off: boolean, hoist: ?Object, packages: Object[],
  *      gradle: Object[]}} - hoist and each of packages and gradle are `{id, path}`.
@@ -89,7 +91,7 @@ function inspectCheckouts({start, env = process.env}) {
 function resolveCheckouts({start, env = process.env}) {
     const {repo, file, off, problem, entries} = inspectCheckouts({start, env});
     if (problem) throw problem;
-    const bad = entries.find(it => it.problem);
+    const bad = entries.find(it => it.problem && !isGradleId(it.id));
     if (bad) throw `${bad.problem} Fix it in ${file}, or run xh-checkouts remove ${bad.id}.`;
     const all = entries.map(({id, path: p}) => ({id, path: p}));
     return {
@@ -98,7 +100,9 @@ function resolveCheckouts({start, env = process.env}) {
         off,
         hoist: all.find(it => it.id === HOIST) ?? null,
         packages: all.filter(it => it.id !== HOIST && isNpmId(it.id)),
-        gradle: all.filter(it => isGradleId(it.id))
+        gradle: entries
+            .filter(it => isGradleId(it.id) && !it.problem)
+            .map(({id, path: p}) => ({id, path: p}))
     };
 }
 
@@ -157,11 +161,17 @@ function idOf(name) {
     return id;
 }
 
-/** The repo root at or above a folder: the first with a `.git`, else the folder's parent. */
+/**
+ * The repo root at or above a folder: the first with a `.git`. Outside git, the app root: the
+ * folder itself, or its parent for an app's client-app.
+ */
 function repoRoot(start) {
-    for (let dir = path.resolve(start); ; dir = path.dirname(dir)) {
+    start = path.resolve(start);
+    for (let dir = start; ; dir = path.dirname(dir)) {
         if (fs.existsSync(path.join(dir, '.git'))) return dir;
-        if (path.dirname(dir) === dir) return path.dirname(path.resolve(start));
+        if (path.dirname(dir) === dir) {
+            return path.basename(start) === 'client-app' ? path.dirname(start) : start;
+        }
     }
 }
 

@@ -16,6 +16,7 @@ import {
     findRoot
 } from '../packages/hoist-cli/src/xh-server/app.mts';
 import {parseArgs, plan, rolesOf} from '../packages/hoist-cli/src/xh-server/args.mts';
+import {main} from '../packages/hoist-cli/src/xh-server/cli.mts';
 import {followLog, grepRegExp, lastOwner} from '../packages/hoist-cli/src/xh-server/commands.mts';
 import {pickSlot, portFor, slotOf} from '../packages/hoist-cli/src/xh-server/ports.mts';
 import {
@@ -251,6 +252,27 @@ describe('apps', () => {
         fails('{"agentLogin": {"user": "u", "env": {}}}', /agentLogin holds "env"/);
         fails('{"agentLogin": {"grailsEnv": {"A": 1}}}', /grailsEnv must map variable names/);
         fails('{oops', /not valid JSON/);
+    });
+});
+
+describe('cli', () => {
+    it('never acts on an app above a folder that is gone', async () => {
+        const root = makeApp(newDev(), 'toolbox');
+        const gone = path.join(root, '.claude', 'worktrees', 'gone');
+        const errors: string[] = [];
+        const error = console.error;
+        console.error = (msg: string) => errors.push(msg);
+        process.env.XH_SERVER_STATE_DIR = path.join(tmp, 'cli-state');
+        try {
+            assert.equal(await main(['stop', '--dir', gone]), 1);
+            assert.match(
+                errors.join('\n'),
+                /does not exist, and no running stack was started there/
+            );
+        } finally {
+            console.error = error;
+            delete process.env.XH_SERVER_STATE_DIR;
+        }
     });
 });
 

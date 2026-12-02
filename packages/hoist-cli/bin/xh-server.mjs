@@ -12,6 +12,8 @@
 import {existsSync} from 'node:fs';
 
 const src = new URL('../src/xh-server/cli.mts', import.meta.url);
-const entry = existsSync(src) ? src : new URL('../dist/xh-server/cli.mjs', import.meta.url);
+const dist = new URL('../dist/xh-server/cli.mjs', import.meta.url);
+const runSrc = existsSync(src) && (process.features.typescript || !existsSync(dist));
+const entry = runSrc ? src : dist;
 const {main} = await import(entry.href);
 process.exitCode = await main(process.argv.slice(2));

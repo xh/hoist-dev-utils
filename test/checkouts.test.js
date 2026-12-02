@@ -116,7 +116,26 @@ describe('resolveCheckouts', () => {
         fails({'@xh/kit': null}, /maps "@xh\/kit" to null, which is not a path/);
         fails({'@xh/kit': '../nope'}, /nope does not exist. Fix it in .*, or run xh-checkouts/);
         fails({'@xh/hoist-chat-kit': '../kit'}, /holds "@xh\/other" instead/);
-        fails({'io.xh:hoist-core': '../kit'}, /holds no Gradle build/);
+        writeFile(repo, {'io.xh:hoist-core': '../kit'});
+        assert.match(
+            inspectCheckouts({start: client, env: {}}).entries[0].problem,
+            /holds no Gradle build/
+        );
+    });
+
+    it('leaves out a Gradle entry with a problem, which only Gradle reads', () => {
+        const {repo, client} = makeDev('app');
+        writeFile(repo, {'io.xh:hoist-core': '../moved'});
+        assert.deepEqual(resolveCheckouts({start: client, env: {}}).gradle, []);
+    });
+
+    it('takes the app root as the repo outside git, from the app or its client-app', () => {
+        const {repo, client} = makeDev('app', {'hoist-react': '@xh/hoist'});
+        fs.rmSync(path.join(repo, '.git'), {recursive: true});
+        writeFile(repo, {'@xh/hoist': '../hoist-react'});
+        for (const start of [repo, client]) {
+            assert.equal(resolveCheckouts({start, env: {}}).file, path.join(repo, CHECKOUTS_FILE));
+        }
     });
 
     it('reports problems without throwing, for status', () => {

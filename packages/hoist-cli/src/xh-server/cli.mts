@@ -9,7 +9,7 @@ import {findRoot} from './app.mts';
 import {HELP, parseArgs, plan} from './args.mts';
 import {logs, restart, start, status, stop, wait} from './commands.mts';
 import {scan} from './scan.mts';
-import {fail, XhServerError} from './util.mts';
+import {fail, isDir, XhServerError} from './util.mts';
 
 /** Run xh-server with the given arguments. Returns the exit code. */
 export async function main(argv: string[]): Promise<number> {
@@ -21,7 +21,12 @@ export async function main(argv: string[]): Promise<number> {
         }
         const cwd = process.cwd();
         const dir = path.resolve(cwd, a.dir ?? '.');
-        const root = findRoot(dir) ?? (await orphanRoot(dir));
+        // A folder that is gone, such as a deleted worktree, may be an orphan stack. Never climb
+        // from it to an app above, which could be another stack: stop would act on that one.
+        const root = isDir(dir) ? findRoot(dir) : await orphanRoot(dir);
+        if (!root && !isDir(dir) && a.command !== 'status') {
+            fail(`${dir} does not exist, and no running stack was started there`);
+        }
         if (a.command === 'status') {
             await status(root, a.all, a.json);
             return 0;

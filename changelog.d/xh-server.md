@@ -25,4 +25,4 @@
 
 ### 📚 Libraries
 
-* @xh/hoist-cli `added @ this release`
+* @xh/hoist-cli `added @ 17.0`

@@ -103,8 +103,12 @@ jobs:
               if [ "$IS_HOTFIX" = "true" ]; then
                   TAG_FLAG="--tag hotfix"
               fi
-              # @xh/hoist-cli first: dev-utils depends on this exact version of it.
-              (cd packages/hoist-cli && npm publish $TAG_FLAG)
+              # @xh/hoist-cli first: dev-utils depends on this exact version of it. A re-run after
+              # a failed dev-utils publish finds it published already.
+              VERSION=$(node -p "require('./package.json').version")
+              if ! npm view "@xh/hoist-cli@$VERSION" version >/dev/null 2>&1; then
+                  (cd packages/hoist-cli && npm publish $TAG_FLAG)
+              fi
               npm publish $TAG_FLAG
 
         # Note: The tag intentionally points to a commit where package.json still has the
