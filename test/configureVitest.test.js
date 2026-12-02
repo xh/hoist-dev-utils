@@ -443,16 +443,6 @@ describe('configureVitest', () => {
             });
         });
 
-        it('on the removed inlineHoist and inlinePackages options', () => {
-            for (const key of ['inlineHoist', 'inlinePackages']) {
-                assert.throws(
-                    () => configureVitest({appCode: 'x', root: makeApp(), [key]: false}),
-                    e =>
-                        e instanceof Error && e.message.includes(`Option "${key}" is not supported`)
-                );
-            }
-        });
-
         it('on an inline checkout without the test kit', () => {
             const root = makeApp({checkout: {version: '88.0.0'}, kit: false});
             useCheckouts(root, {'@xh/hoist': '../hoist-react'});

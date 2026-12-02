@@ -23,8 +23,7 @@ const {
     isVersionBelow,
     discoverClientApps,
     safeRealpath,
-    parseFlag,
-    rejectCheckoutOptions
+    parseFlag
 } = require('./lib/common');
 
 const {
@@ -115,7 +114,6 @@ function configureVitest(env = {}) {
 }
 
 function createConfig(env) {
-    rejectCheckoutOptions(env, 'configureVitest');
     const identity = resolveAppIdentity(env),
         selfHost = parseFlag(env.selfHost, false) === true,
         root = safeRealpath(path.resolve(env.root ?? process.cwd())),

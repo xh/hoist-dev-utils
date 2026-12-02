@@ -34,8 +34,7 @@ const {
     parseFlag,
     warnUnknownOptions,
     logSep,
-    logMsg,
-    REMOVED_CHECKOUT_OPTIONS
+    logMsg
 } = require('./lib/common');
 
 const {
@@ -93,8 +92,9 @@ const hoistReactPkg = resolveAppPackage('@xh/hoist', basePath),
  * @param {boolean} [env.prodBuild=false] - true to indicate this is a build (as opposed to run of the dev server)
  * @param {boolean} [env.reactProdMode=false] - true to use the production build of React
  *      when running the dev server.
- * @param {Object} [env.resolveAliases] - object mapping for custom module resolution.
- *      When hoist-react comes from a local checkout, a mapping from @xh/hoist to it is added.
+ * @param {Object} [env.resolveAliases] - object mapping for custom module resolution. Each local
+ *      checkout, and each package it shares with the app, gets an alias that replaces any app
+ *      alias for the same name.
  * @param {string} [env.baseUrl] - root path prepended to all relative URLs called via FetchService. Defaults to
  *      `/api/`, a root path that will cause the request to be proxied to the Grails backend at `devHost:devGrailsPort`.
  * @param {string[]} [env.extraIncludePaths] - additional paths to transpile via settings shared with app-level and
@@ -867,8 +867,7 @@ function rejectUnsupported(env) {
         infrastructureLoggingLevel: 'use `logLevel`',
         analyzeBundles:
             'install `@rsdoctor/rspack-plugin` in the app and build with `RSDOCTOR=true` ' +
-            '(Rsbuild registers and launches Rsdoctor natively)',
-        ...REMOVED_CHECKOUT_OPTIONS
+            '(Rsbuild registers and launches Rsdoctor natively)'
     };
     Object.entries(rejected).forEach(([key, remedy]) => {
         if (env[key] !== undefined) {

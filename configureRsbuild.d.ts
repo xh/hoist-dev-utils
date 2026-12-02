@@ -67,8 +67,8 @@ declare namespace configureRsbuild {
         /** @deprecated renamed to `extraExcludePaths`. */
         babelExcludePaths?: string[];
         /**
-         * Module aliases. When hoist-react comes from a local checkout, an alias from `@xh/hoist`
-         * to it is added.
+         * Module aliases. Each local checkout, and each package it shares with the app, gets an
+         * alias that replaces any app alias for the same name.
          */
         resolveAliases?: Record<string, string | string[] | false>;
         /**

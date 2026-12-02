@@ -116,14 +116,5 @@ describe('configureRsbuild', () => {
             await assert.doesNotReject(() => configure({prodBuild: true}));
             await assert.rejects(() => configure(), /is not valid JSON/);
         });
-
-        it('rejects the removed inlineHoist and inlinePackages options', async () => {
-            for (const key of ['inlineHoist', 'inlinePackages']) {
-                await assert.rejects(
-                    () => configure({[key]: false}),
-                    e => e.includes(`Option "${key}" is not supported`)
-                );
-            }
-        });
     });
 });
