@@ -202,6 +202,11 @@ file extends `tsconfig.json` and maps each npm checkout in `paths`. It also carr
 config's `paths` and `references`, because `extends` does not inherit them. Keep a plain `tsc` for
 commit hooks and CI, so a check there never passes against code that has no release.
 
+For a companion checkout, `tsconfig.local.json` also maps `@xh/hoist` and each of the checkout's
+peers to the copy the build shares, as described below. A peer with no types of its own, such as
+React, maps to its `@types` package. Without these paths, the checkout would take its types from
+its own copies of Hoist and React, and tsc would report errors between the two copies.
+
 ### How the build shares packages
 
 A checkout installs its own dependencies, which hold a second copy of Hoist and React for its tests

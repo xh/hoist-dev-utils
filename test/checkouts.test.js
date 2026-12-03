@@ -253,6 +253,47 @@ describe('xh-checkouts', () => {
         });
     });
 
+    it('maps Hoist and the peers of a companion checkout to the shared copies', () => {
+        const {dev, repo, client} = makeDev('app');
+        const pkg = (dir, json, files = {}) => {
+            fs.mkdirSync(dir, {recursive: true});
+            fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify(json));
+            for (const [f, text] of Object.entries(files))
+                fs.writeFileSync(path.join(dir, f), text);
+        };
+        const appNm = path.join(client, 'node_modules'),
+            kit = path.join(dev, 'kit');
+        pkg(kit, {
+            name: '@xh/kit',
+            peerDependencies: {'@xh/hoist': '*', react: '*', mobx: '*', missing: '*'},
+            peerDependenciesMeta: {missing: {optional: true}}
+        });
+        // The kit's own copies, which the paths must bypass.
+        pkg(path.join(kit, 'node_modules/@xh/hoist'), {name: '@xh/hoist'});
+        pkg(path.join(kit, 'node_modules/react'), {name: 'react'});
+        // The app has Hoist and React with its types. Only Hoist has MobX.
+        pkg(path.join(appNm, '@xh/hoist'), {name: '@xh/hoist', types: 'index.d.ts'});
+        pkg(path.join(appNm, 'react'), {name: 'react', main: 'index.js'});
+        pkg(path.join(appNm, '@types/react'), {name: '@types/react'}, {'index.d.ts': ''});
+        pkg(path.join(appNm, '@xh/hoist/node_modules/mobx'), {name: 'mobx', types: 'm.d.ts'});
+        fs.writeFileSync(
+            path.join(client, 'tsconfig.json'),
+            '{"compilerOptions": {"paths": {"react": ["./stale"]}}}'
+        );
+        writeFile(repo, {'@xh/kit': '../kit'});
+
+        assert.equal(cli(['tsconfig', '--dir', client], tmpRoot).code, 0);
+        const map = (id, dir) => ({[id]: [dir], [`${id}/*`]: [path.join(dir, '*')]});
+        assert.deepEqual(readJsonc(path.join(client, 'tsconfig.local.json')).compilerOptions, {
+            paths: {
+                ...map('@xh/kit', kit),
+                ...map('@xh/hoist', path.join(appNm, '@xh/hoist')),
+                ...map('react', path.join(appNm, '@types/react')),
+                ...map('mobx', path.join(appNm, '@xh/hoist/node_modules/mobx'))
+            }
+        });
+    });
+
     it('reports an unknown command or argument as an error', () => {
         const {client} = makeDev('app');
         assert.equal(cli(['nope'], client).code, 1);
