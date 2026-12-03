@@ -27,6 +27,7 @@ const {
     writeChangelogJson,
     checkNoJsxFiles,
     discoverClientApps,
+    pathPrefixFilter,
     manifestContent,
     fileHash,
     safeRealpath,
@@ -675,7 +676,7 @@ async function configureRsbuild(env) {
                       proxy: baseUrl.startsWith('/')
                           ? [
                                 {
-                                    pathFilter: baseUrl.slice(0, -1),
+                                    pathFilter: pathPrefixFilter(baseUrl.slice(0, -1)),
                                     target: `http://${devHost}:${devGrailsPort}`,
                                     pathRewrite: {[`^${baseUrl.slice(0, -1)}`]: ''},
                                     changeOrigin: true,
