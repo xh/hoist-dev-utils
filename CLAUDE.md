@@ -95,7 +95,7 @@ Key behaviors:
 ## Development
 
 The package ships `configureRsbuild.js`, `configureVitest.js`, `checkouts.js`, their `.d.ts` files,
-`bin/**/*`, `lib/**/*` and `static/**/*` as written. The one build step is `pnpm build`, which
+`bin/**/*`, `lib/**/*`, `static/**/*` and `docs/upgrade-notes/**/*` as written. The one build step is `pnpm build`, which
 compiles `packages/hoist-cli/src/` (xh-server) with `tsc` to the gitignored
 `packages/hoist-cli/dist/`. The publish workflows run it before `npm publish`. Node will not strip
 types under `node_modules`, so the published bin must be compiled JS. A local checkout runs `src/`

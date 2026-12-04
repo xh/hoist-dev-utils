@@ -4,6 +4,8 @@
   charts blank (web-infra-dev/rspack#16695), and Rsbuild 2.3.6 requires it. Remove the
   `@rspack/core` override from the app's `pnpm-workspace.yaml`. The build still fails fast on Rspack
   2.3.2 and 2.3.3.
+* The npm package now includes the upgrade notes in `docs/upgrade-notes/`, so the CHANGELOG's links
+  to them resolve in an installed copy.
 
 ### 🐞 Bug Fixes
 

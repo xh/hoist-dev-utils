@@ -23,6 +23,7 @@
         "configureRsbuild.js",
         "configureVitest.d.ts",
         "configureVitest.js",
+        "docs/upgrade-notes/**/*",
         "lib/**/*",
         "static/**/*"
     ],
