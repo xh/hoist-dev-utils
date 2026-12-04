@@ -11,7 +11,9 @@
 
 * Capped `configureVitest()` test workers at 6 in CI. Vitest's default of one per CPU less one ran
   a 16-CPU CI runner out of memory. Local runs keep Vitest's default. Raise the cap with
-  `--maxWorkers`, `VITEST_MAX_WORKERS` or `maxWorkers` via `mergeConfig()`.
+  `--maxWorkers`, `VITEST_MAX_WORKERS` or `maxWorkers` via `mergeConfig()`. In CI, Vitest then
+  rejects a config with a second project that does not extend the preset, as the two differ on
+  `maxWorkers`. Give that project its own `sequence.groupOrder`.
 * Fixed a duplicate CodeMirror in inline-Hoist builds. An app's own CodeMirror extension, such as
   `@codemirror/autocomplete`, loaded a second `@codemirror/state` from the app's node_modules.
   Inline mode now shares `@codemirror/state`, `view` and `language` as one copy - the app's when it
@@ -20,6 +22,8 @@
 * A dev server start on a busy port now fails with one clear message that names the port and how to
   change it. Rsbuild's own message could read "failed to find an available port after 2 attempts",
   as `strictPort` still probes the next port.
+* Fixed a dev server start printing `port 3012 is in use, using port 3012` for a free port set
+  with `XH_DEV_PORT`, as `xh-server` sets it.
 
 ### 📚 Libraries
 

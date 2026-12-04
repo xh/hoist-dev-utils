@@ -198,8 +198,10 @@ async function configureRsbuild(env) {
         devLazyCompilation = parseFlag(env.devLazyCompilation, true) === true,
         devHost = env.devHost ? env.devHost.toLowerCase() : 'localhost',
         devHttps = prodBuild ? null : _.isPlainObject(env.devHttps) ? env.devHttps : !!env.devHttps,
-        devGrailsPort = env.devGrailsPort || 8080,
-        devWebpackPort = env.devWebpackPort || 3000,
+        // Numbers, as an environment variable sets a string. Rsbuild reports a port set as a
+        // string as "in use", because it compares it with the number it parsed.
+        devGrailsPort = Number(env.devGrailsPort) || 8080,
+        devWebpackPort = Number(env.devWebpackPort) || 3000,
         devServerOptions = env.devServerOptions || {},
         extraIncludePaths = (env.extraIncludePaths || env.babelIncludePaths || []).map(
             safeRealpath

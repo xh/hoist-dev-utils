@@ -74,6 +74,17 @@ describe('configureRsbuild', () => {
         });
     });
 
+    describe('dev server port', () => {
+        it('defaults to 3000', async () => {
+            assert.equal((await configure()).server.port, 3000);
+        });
+
+        it('is a number when XH_DEV_PORT sets it as a string', async () => {
+            const {server} = await configure(readCliEnv({XH_DEV_PORT: '3012'}));
+            assert.equal(server.port, 3012);
+        });
+    });
+
     describe('history fallback', () => {
         let rewrites;
         before(async () => {

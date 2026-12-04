@@ -59,6 +59,10 @@ After:
 
 Rebuild any other `startWithHoist...` variant, such as one that sets `XH_DEV_HOST`, on `start`.
 
+The plain `tsc` checks against the installed packages. It fails while app code uses an API that
+only a local checkout has, and a commit hook that runs it then blocks the commit. Publish a
+snapshot of that package and install it first.
+
 **Find affected scripts:**
 
 ```bash
