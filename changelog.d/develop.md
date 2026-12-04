@@ -14,6 +14,10 @@
   `@codemirror/autocomplete`, loaded a second `@codemirror/state` from the app's node_modules.
   Inline mode now shares `@codemirror/state`, `view` and `language` as one copy - the app's when it
   installs one, else Hoist's. Inline unit tests load the same one copy.
+* Fixed dev server URLs printed as `/./appName`. They now print as `/appName`.
+* A dev server start on a busy port now fails with one clear message that names the port and how to
+  change it. Rsbuild's own message could read "failed to find an available port after 2 attempts",
+  as `strictPort` still probes the next port.
 
 ### 📚 Libraries
 

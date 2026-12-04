@@ -264,8 +264,6 @@ async function configureRsbuild(env) {
     logSep();
     if (prodBuild) logMsg('🚀  Production build enabled');
     if (!prodBuild) logMsg('💻  Development mode enabled');
-    if (inlineHoist) logMsg('🏗️   Inline Hoist enabled');
-    if (inlinePackages.length) logMsg('📦  Inline packages enabled');
     if (checkouts?.file) logMsg(`📍  Local checkouts from ${checkouts.file}`);
     if (checkouts?.off)
         logMsg(`📍  Local checkouts off (XH_CHECKOUTS): ignoring ${CHECKOUTS_FILE}`);
@@ -294,7 +292,7 @@ async function configureRsbuild(env) {
     targetBrowsers.forEach(it => logMsg(`  > ${it}`));
     if (inlinePlan.shared.length) {
         logSep();
-        logMsg('🔗  Shared inline, one copy each:');
+        logMsg('🔗  Shared with local checkouts, one copy each:');
         inlinePlan.shared.forEach(({name, dir}) => logMsg(`  > ${name} from ${dir}`));
         inlinePlan.warnings.forEach(it => logMsg(`⚠️  ${it}`));
         replacedAppAliases(env.resolveAliases, inlinePlan.shared).forEach(key =>
@@ -436,7 +434,9 @@ async function configureRsbuild(env) {
             pluginSass(),
 
             // Self-signed cert for `devHttps: true`, mirroring webpack-dev-server's built-in behavior.
-            ...(devHttps === true ? [require('@rsbuild/plugin-basic-ssl').pluginBasicSsl()] : [])
+            ...(devHttps === true ? [require('@rsbuild/plugin-basic-ssl').pluginBasicSsl()] : []),
+
+            pluginDevPortCheck()
         ],
 
         source: {
@@ -515,7 +515,8 @@ async function configureRsbuild(env) {
                 jsAsync: '',
                 css: '',
                 cssAsync: '',
-                html: '',
+                // './' not '', which Rsbuild prints in dev server URLs as `/./appName`.
+                html: './',
                 favicon: '',
                 image: 'static/media',
                 svg: 'static/media',
@@ -874,6 +875,37 @@ function rejectUnsupported(env) {
             throw `Option "${key}" is not supported by configureRsbuild() - ${remedy}.`;
         }
     });
+}
+
+/**
+ * Fail a dev server start on a busy port with a clear message. Rsbuild checks the port too, but
+ * with `strictPort` it still probes the next port, and with both busy it reports that it "failed to
+ * find an available port after 2 attempts". This check runs first, with the same probe.
+ */
+function pluginDevPortCheck() {
+    return {
+        name: 'xh:dev-port-check',
+        setup(api) {
+            api.modifyRsbuildConfig(async config => {
+                const {host, port} = config.server ?? {};
+                if (api.context.action !== 'dev' || !port) return;
+                const free = await new Promise(resolve => {
+                    const server = require('net').createServer();
+                    server.unref();
+                    // Any other error, such as a bad host, is left for Rsbuild to report.
+                    server.once('error', e => resolve(e.code !== 'EADDRINUSE'));
+                    server.listen({port, host}, () => server.close(() => resolve(true)));
+                });
+                // A string, as for other config errors, so Rsbuild logs no stack trace.
+                if (!free) {
+                    throw (
+                        `Port ${port} is in use, so the dev server cannot start. Stop the ` +
+                        `process that holds it, or set devWebpackPort or XH_DEV_PORT to a free port.`
+                    );
+                }
+            });
+        }
+    };
 }
 
 /**
