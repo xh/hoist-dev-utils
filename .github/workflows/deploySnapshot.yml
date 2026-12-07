@@ -90,3 +90,34 @@ jobs:
           run: |
               (cd packages/hoist-cli && npm publish --tag next)
               npm publish --tag next
+
+        # The publish step returns as soon as npm accepts each tarball, but `next` may not resolve
+        # to the new snapshot for some minutes. Poll until it does for both packages, so the run is
+        # not done until an app can install the snapshot. `npm view` can resolve a new version
+        # while its tarball still returns 404, so the check also downloads the tarball's headers.
+        #
+        # After 30 minutes the step warns rather than fails: the snapshot is already published.
+        # The step timeout and `continue-on-error` are a backstop for a hung `npm view`.
+        - name: Wait for snapshot to be resolvable on npm
+          timeout-minutes: 35
+          continue-on-error: true
+          env:
+              SNAPSHOT_VERSION: ${{ steps.snapshot.outputs.snapshot-version }}
+          run: |
+              for PKG in @xh/hoist-cli @xh/hoist-dev-utils; do
+                  echo "Waiting for $PKG@next to resolve to $SNAPSHOT_VERSION..."
+                  until [ "$(npm view "$PKG@next" version 2>/dev/null)" = "$SNAPSHOT_VERSION" ] &&
+                        TARBALL=$(npm view "$PKG@$SNAPSHOT_VERSION" dist.tarball 2>/dev/null) &&
+                        [ -n "$TARBALL" ] &&
+                        curl -sfI --max-time 30 "$TARBALL" >/dev/null; do
+                      if [ "$SECONDS" -ge 1800 ]; then
+                          MSG="$PKG@next did not resolve to $SNAPSHOT_VERSION within 30 minutes."
+                          echo "::warning::$MSG"
+                          printf '\n⚠️ %s\n' "$MSG" >> "$GITHUB_STEP_SUMMARY"
+                          exit 0
+                      fi
+                      echo "Not yet available - retrying in 10s"
+                      sleep 10
+                  done
+                  echo "Confirmed: $PKG@next resolves to $SNAPSHOT_VERSION"
+              done
