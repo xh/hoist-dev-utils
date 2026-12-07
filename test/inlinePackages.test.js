@@ -366,6 +366,7 @@ describe('planInlinePackages', () => {
 
         it('warns on a shared name or @xh package listed under dependencies', () => {
             const w = makeWorkspace({
+                appPkgDeps: {'acme-hoist': '*', react: '^19'},
                 packages: {
                     'acme-hoist': {
                         peerDependencies: {'@xh/hoist': '*'},
@@ -376,6 +377,26 @@ describe('planInlinePackages', () => {
             assert.deepEqual(plan(w, 'acme-hoist').warnings, [
                 'acme-hoist lists "react" in dependencies - it should be a peerDependency.',
                 'acme-hoist lists "@xh/hoist-chat-kit" in dependencies - it should be a peerDependency.'
+            ]);
+        });
+
+        it('allows a singleton under dependencies when the app does not list it', () => {
+            const agGrid = {'ag-grid-community': '36.3.0', 'ag-grid-react': '36.3.0'},
+                packages = {
+                    'acme-hoist': {peerDependencies: {'@xh/hoist': '*'}, dependencies: agGrid}
+                },
+                appDeps = {react: '19.3.1', 'react-dom': '19.3.1', ...agGrid};
+            // The app's node_modules holds the package's copy, hoisted.
+            assert.deepEqual(plan(makeWorkspace({appDeps, packages}), 'acme-hoist').warnings, []);
+
+            // The app lists it too, so two packages own it.
+            const w = makeWorkspace({
+                appDeps,
+                appPkgDeps: {'acme-hoist': '*', 'ag-grid-react': '36.3.0'},
+                packages
+            });
+            assert.deepEqual(plan(w, 'acme-hoist').warnings, [
+                'acme-hoist lists "ag-grid-react" in dependencies - it should be a peerDependency.'
             ]);
         });
 

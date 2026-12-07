@@ -24,6 +24,9 @@
   as `strictPort` still probes the next port.
 * Fixed a dev server start printing `port 3012 is in use, using port 3012` for a free port set
   with `XH_DEV_PORT`, as `xh-server` sets it.
+* An inline package that lists `ag-grid-community` or `ag-grid-react` under `dependencies` no longer
+  warns when the app does not list them too. The package then owns the one copy. The warning still
+  shows when both list them.
 
 ### 📚 Libraries
 
