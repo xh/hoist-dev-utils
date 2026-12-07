@@ -1,6 +1,6 @@
 # Hoist Dev Utils v17 Upgrade Notes
 
-> **From:** v16.x → v17.0.0 | **Released:** TBD | **Difficulty:** 🟢 LOW
+> **From:** v16.x → v17.0.0 | **Released:** 2026-12-07 | **Difficulty:** 🟢 LOW
 
 ## Overview
 

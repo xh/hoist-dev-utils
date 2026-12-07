@@ -1,6 +1,83 @@
 # Changelog
 
-## 17.0.0-SNAPSHOT - unreleased
+## 18.0.0-SNAPSHOT - unreleased
+
+## 17.0.0 - 2026-12-07
+
+### 💥 Breaking Changes
+
+See [`docs/upgrade-notes/v17-upgrade-notes.md`](docs/upgrade-notes/v17-upgrade-notes.md) for
+detailed, step-by-step upgrade instructions with before/after code examples.
+
+* **Requires hoist-react >= 92.** Builds against an earlier hoist-react fail fast. hoist-react 92
+  removes Blueprint, and this release no longer stubs Blueprint's icons, so an earlier hoist-react
+  would bundle the full `@blueprintjs/icons` set (about 0.5MB gzipped).
+* Removed the Blueprint icon stubs and the `loadAllBlueprintJsIcons` option. Remove
+  `loadAllBlueprintJsIcons` from `rsbuild.config.mjs`, which now logs it as an unknown option.
+* Requires Node 22.18 or later, up from 22.15.
+* Local checkouts now come from one gitignored file per repo, `xh-checkouts.local.json`. The
+  `inlineHoist` and `inlinePackages` options are removed, and the configs no longer read
+  `XH_INLINE_HOIST`, `XH_HOIST_REACT_PATH` or `XH_INLINE_PACKAGES`. Apps replace their
+  `startWithHoist` and `testWithHoist` scripts and any `runHoistInline` Gradle setup.
+
+### 🎁 New Features
+
+* New `devLazyCompilation` option (`XH_DEV_LAZY_COMPILATION`). Set it to `false` to compile every
+  dynamic `import()` on dev-server start. By default Rsbuild compiles each one on first request and
+  sends an update to every open page, which can break pages in e2e tests and other scripted browser
+  runs.
+* `xh-checkouts.local.json` lists the local checkouts a repo builds against: hoist-react, hoist-core
+  and companion packages. The dev server, Vitest, `xh-checkouts typecheck` and the app's
+  `settings.gradle` all read it. The new `xh-checkouts` command sets, removes and shows entries,
+  installs the checkouts' dependencies and type-checks against them.
+* New `xh-server` command to start, stop, restart and check a Hoist app's local Rsbuild and Grails
+  servers, in the background and with a port pair per worktree. An app can add an `xh-server.json`
+  at its root with an agent login. See the README section "Dev servers with xh-server".
+* Both commands ship in the new `@xh/hoist-cli` package, which devs install globally with
+  `npm install -g @xh/hoist-cli`. Apps also get them through dev-utils.
+
+### ⚙️ Technical
+
+* Rsbuild is no longer pinned to 2.3.1. Rspack 2.3.4 fixes the minifier bug that left Highcharts
+  charts blank (web-infra-dev/rspack#16695), and Rsbuild 2.3.6 requires it. Remove the
+  `@rspack/core` override from the app's `pnpm-workspace.yaml`. The build still fails fast on Rspack
+  2.3.2 and 2.3.3.
+* The npm package now includes `CHANGELOG.md` and the upgrade notes in `docs/upgrade-notes/`, so
+  the CHANGELOG's links to them resolve in an installed copy.
+* `@xh/hoist-cli` lives in `packages/hoist-cli` and publishes with dev-utils at the same version.
+  Its xh-server is TypeScript, compiled to `dist/` by `pnpm build` before publishing.
+
+### 🐞 Bug Fixes
+
+* The dev server now returns a 404 for a missing asset whose name starts with an app name, such as
+  `/app.<hash>.hot-update.js`. The history fallback answered it with the app's `index.html`, so the
+  page logged `Unexpected token '<'`. Deep links such as `/app/grids` still load the app.
+* Capped `configureVitest()` test workers at 6 in CI. Vitest's default of one per CPU less one ran
+  a 16-CPU CI runner out of memory. Local runs keep Vitest's default. Raise the cap with
+  `--maxWorkers`, `VITEST_MAX_WORKERS` or `maxWorkers` via `mergeConfig()`. In CI, Vitest then
+  rejects a config with a second project that does not extend the preset, as the two differ on
+  `maxWorkers`. Give that project its own `sequence.groupOrder`.
+* Fixed a duplicate CodeMirror in inline-Hoist builds. An app's own CodeMirror extension, such as
+  `@codemirror/autocomplete`, loaded a second `@codemirror/state` from the app's node_modules.
+  Inline mode now shares `@codemirror/state`, `view` and `language` as one copy - the app's when it
+  installs one, else Hoist's. Inline unit tests load the same one copy.
+* Fixed dev server URLs printed as `/./appName`. They now print as `/appName`.
+* A dev server start on a busy port now fails with one clear message that names the port and how to
+  change it. Rsbuild's own message could read "failed to find an available port after 2 attempts",
+  as `strictPort` still probes the next port.
+* Fixed a dev server start printing `port 3012 is in use, using port 3012` for a free port set
+  with `XH_DEV_PORT`, as `xh-server` sets it.
+* An inline package that lists `ag-grid-community` or `ag-grid-react` under `dependencies` no longer
+  warns when the app does not list them too. The package then owns the one copy. The warning still
+  shows when both list them.
+* Inline unit tests no longer fail with "Maximum call stack size exceeded" when hoist-react's
+  checkout supplies a shared package the app does not install, such as `@codemirror/state`.
+
+### 📚 Libraries
+
+* @xh/eslint-config `8.1 → 8.2`
+* remove-markdown `0.6 → 0.8`
+* type-fest `5.10 → 6.0`
 
 ## 16.6.0 - 2026-11-23
 

@@ -17,6 +17,7 @@
     },
     "files": [
         "bin/**/*",
+        "CHANGELOG.md",
         "checkouts.d.ts",
         "checkouts.js",
         "configureRsbuild.d.ts",
