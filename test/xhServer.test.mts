@@ -160,6 +160,14 @@ describe('plan', () => {
         throwsUser(() => planOf('start', '--grails-env', '1A=x'), /--grails-env takes KEY=VAL/);
         throwsUser(() => planOf('start', 'rsbuild', '--agent-login'), /include grails/);
         throwsUser(() => planOf('start', 'grails', '--rsbuild-env', 'A=1'), /include rsbuild/);
+        throwsUser(
+            () => planOf('restart', 'rsbuild', '--rsbuild-env', 'XH_DEV_PORT=3007'),
+            /cannot set XH_DEV_PORT/
+        );
+        throwsUser(
+            () => planOf('start', '--rsbuild-env', 'XH_DEV_GRAILS_PORT=8087'),
+            /cannot set XH_DEV_GRAILS_PORT/
+        );
         throwsUser(() => planOf('start', '--grails-env', 'A=1', '--no-grails-env'), /not both/);
         throwsUser(
             () => planOf('wait', '--rsbuild-env', 'A=1'),

@@ -151,6 +151,9 @@ export interface Plan {
     owner: string | null;
 }
 
+/** The ports xh-server gives Rsbuild, from the stack's slot. */
+const SLOT_PORT_VARS = ['XH_DEV_PORT', 'XH_DEV_GRAILS_PORT'];
+
 function parseEnv(items: string[], flag: string): Env {
     const ret: Env = {};
     for (const item of items) {
@@ -179,6 +182,12 @@ export function plan(a: Args, env: NodeJS.ProcessEnv = process.env): Plan {
     };
     const grailsEnv = envFor('grails', a.grailsEnv, a.noGrailsEnv);
     const rsbuildEnv = envFor('rsbuild', a.rsbuildEnv, a.noRsbuildEnv);
+    // status and the tools that read it take each port from the stack's slot.
+    for (const key of SLOT_PORT_VARS) {
+        if (rsbuildEnv && key in rsbuildEnv) {
+            fail(`--rsbuild-env cannot set ${key}: xh-server sets it from the stack's port pair`);
+        }
+    }
 
     if (a.agentLogin !== null) {
         if (!startLike) fail('--agent-login only applies to start and restart');
@@ -215,8 +224,8 @@ Environment, for that run only (.env files are untouched):
   --agent-login           grails: the app's throwaway agent login, from agentLogin in the app's
                           xh-server.json. --no-agent-login turns it off.
   --grails-env KEY=VAL    grails: any variable. Repeat for more. --no-grails-env drops them.
-  --rsbuild-env KEY=VAL   rsbuild: any variable, such as XH_DEV_LAZY_COMPILATION=false.
-                          --no-rsbuild-env drops them.
+  --rsbuild-env KEY=VAL   rsbuild: any variable, such as XH_DEV_LAZY_COMPILATION=false, except
+                          XH_DEV_PORT and XH_DEV_GRAILS_PORT. --no-rsbuild-env drops them.
 restart keeps all of these unless a flag says otherwise. A new --grails-env or --rsbuild-env
 replaces the earlier set. start runs without them unless asked. Values show in status: no secrets.
 

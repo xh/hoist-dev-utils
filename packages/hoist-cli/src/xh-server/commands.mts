@@ -168,8 +168,12 @@ function launchRole(
         const gradlew = IS_WIN ? 'gradlew.bat' : './gradlew';
         steps = [{cmd: gradlew, args: ['bootRun', `--args=--server.port=${port}`], cwd: root}];
     } else {
-        env = {XH_DEV_PORT: String(port), XH_DEV_GRAILS_PORT: String(grailsPort)};
-        Object.assign(env, launch.rsbuildEnv);
+        // The slot's ports last, so no saved --rsbuild-env can move them.
+        env = {
+            ...launch.rsbuildEnv,
+            XH_DEV_PORT: String(port),
+            XH_DEV_GRAILS_PORT: String(grailsPort)
+        };
         const clientDir = path.join(root, 'client-app');
         steps = [{cmd: packageManager(clientDir), args: ['run', 'start'], cwd: clientDir}];
     }

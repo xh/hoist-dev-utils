@@ -375,7 +375,7 @@ ones:
 |--------|--------|
 | `--agent-login` | Run Grails with the app's throwaway agent login. |
 | `--grails-env KEY=VAL` | Set a variable for Grails, for that run only. |
-| `--rsbuild-env KEY=VAL` | Set a variable for Rsbuild, for that run only, for example `XH_DEV_LAZY_COMPILATION=false`. |
+| `--rsbuild-env KEY=VAL` | Set a variable for Rsbuild, for that run only, for example `XH_DEV_LAZY_COMPILATION=false`. Not `XH_DEV_PORT` or `XH_DEV_GRAILS_PORT`, which come from the stack's port pair. |
 | `--owner ID` | Tag the servers with who started them. `XH_SERVER_OWNER` sets it when the flag is not given. |
 
 `restart` keeps each setting a server last ran with unless a flag changes it. Each has a `--no-`
