@@ -1,6 +1,6 @@
 {
     "name": "@xh/hoist-cli",
-    "version": "17.0.0-SNAPSHOT",
+    "version": "18.0.0-SNAPSHOT",
     "description": "Command-line tools for developing Hoist apps: xh-server runs an app's dev servers, xh-checkouts manages its local checkouts.",
     "repository": {
         "type": "git",
