@@ -237,6 +237,10 @@ function tsOptions(args, cwd) {
  * References are not inherited: carry them over too, less any to an installed copy of a package
  * that now comes from a checkout.
  *
+ * The config only checks types. A library's config may emit declarations, which would write a
+ * .d.ts beside each checkout source, and its rootDir and composite would reject those sources as
+ * outside the project. So emit is off, and the options that emit or limit sources are reset.
+ *
  * A checkout's own node_modules holds a second copy of its peers, such as Hoist and React. Its
  * source would get its types from there, and tsc would report each type from Hoist or React as
  * not assignable to the app's. So the peers and Hoist map to one copy, as the build shares them.
@@ -272,7 +276,14 @@ function writeTsconfig({project, outFile, checkouts}) {
 
     const config = {
         extends: relative(outDir, project),
-        compilerOptions: {paths},
+        compilerOptions: {
+            noEmit: true,
+            composite: false,
+            emitDeclarationOnly: false,
+            declarationDir: null,
+            rootDir: null,
+            paths
+        },
         ...(references.length ? {references} : {})
     };
     const header =

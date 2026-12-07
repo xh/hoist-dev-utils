@@ -199,8 +199,10 @@ checkout's lockfile says so. It does nothing when the file lists no npm checkout
 
 `xh-checkouts typecheck` writes `tsconfig.local.json` and runs the project's `tsc` with it. That
 file extends `tsconfig.json` and maps each npm checkout in `paths`. It also carries over the base
-config's `paths` and `references`, because `extends` does not inherit them. Keep a plain `tsc` for
-commit hooks and CI, so a check there never passes against code that has no release.
+config's `paths` and `references`, because `extends` does not inherit them. It turns off emit, and
+resets `composite`, `declarationDir` and `rootDir`, so a library's config only checks types and
+writes nothing into a checkout. Keep a plain `tsc` for commit hooks and CI, so a check there never
+passes against code that has no release.
 
 For a companion checkout, `tsconfig.local.json` also maps `@xh/hoist` and each of the checkout's
 peers to the copy the build shares, as described below. A peer with no types of its own, such as

@@ -44,6 +44,15 @@ function makeDev(rel = 'app', checkouts = {}) {
     return {dev, repo, client};
 }
 
+/** The options each tsconfig.local.json sets so tsc only checks types. */
+const TYPECHECK_ONLY = {
+    noEmit: true,
+    composite: false,
+    emitDeclarationOnly: false,
+    declarationDir: null,
+    rootDir: null
+};
+
 const writeFile = (repo, data) =>
     fs.writeFileSync(
         path.join(repo, CHECKOUTS_FILE),
@@ -243,6 +252,7 @@ describe('xh-checkouts', () => {
         assert.deepEqual(readJsonc(path.join(client, 'tsconfig.local.json')), {
             extends: './tsconfig.json',
             compilerOptions: {
+                ...TYPECHECK_ONLY,
                 paths: {
                     '~/*': [path.join(client, 'src/*')],
                     '@xh/hoist': [path.join(dev, 'hoist-react')],
@@ -285,6 +295,7 @@ describe('xh-checkouts', () => {
         assert.equal(cli(['tsconfig', '--dir', client], tmpRoot).code, 0);
         const map = (id, dir) => ({[id]: [dir], [`${id}/*`]: [path.join(dir, '*')]});
         assert.deepEqual(readJsonc(path.join(client, 'tsconfig.local.json')).compilerOptions, {
+            ...TYPECHECK_ONLY,
             paths: {
                 ...map('@xh/kit', kit),
                 ...map('@xh/hoist', path.join(appNm, '@xh/hoist')),
@@ -292,6 +303,44 @@ describe('xh-checkouts', () => {
                 ...map('mobx', path.join(appNm, '@xh/hoist/node_modules/mobx'))
             }
         });
+    });
+
+    it('type-checks a library that emits declarations without writing into the checkout', () => {
+        const {dev, repo, client} = makeDev('lib', {'hoist-react': '@xh/hoist'}),
+            hoist = path.join(dev, 'hoist-react');
+        fs.writeFileSync(path.join(hoist, 'index.ts'), 'export const foo: number = 1;\n');
+        fs.mkdirSync(path.join(client, 'src'));
+        fs.writeFileSync(
+            path.join(client, 'src/a.ts'),
+            "import {foo} from '@xh/hoist';\nexport const bar = foo + 1;\n"
+        );
+        fs.writeFileSync(
+            path.join(client, 'tsconfig.json'),
+            JSON.stringify({
+                compilerOptions: {
+                    composite: true,
+                    emitDeclarationOnly: true,
+                    declarationDir: './build/types',
+                    rootDir: './src',
+                    module: 'ES2022',
+                    moduleResolution: 'bundler',
+                    target: 'ES2022'
+                },
+                include: ['src']
+            })
+        );
+        fs.mkdirSync(path.join(client, 'node_modules'));
+        fs.symlinkSync(
+            path.dirname(require.resolve('typescript/package.json')),
+            path.join(client, 'node_modules/typescript')
+        );
+        writeFile(repo, {'@xh/hoist': '../hoist-react'});
+
+        assert.equal(cli(['typecheck', '--dir', client], tmpRoot).code, 0);
+        const written = fs
+            .readdirSync(dev, {recursive: true})
+            .filter(f => /\.(d\.ts|tsbuildinfo)$/.test(f) && !f.includes('node_modules'));
+        assert.deepEqual(written, []);
     });
 
     it('reports an unknown command or argument as an error', () => {
