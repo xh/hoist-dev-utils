@@ -2,6 +2,13 @@
 
 ## 18.0.0-SNAPSHOT - unreleased
 
+## 17.0.1 - 2026-12-08
+
+### 🐞 Bug Fixes
+
+* `xh-server start` now takes the first free port pair, as documented. Before, a stack kept the pair
+  from its first start for good, even after a full stop. `restart` keeps the pair the stack runs on.
+
 ## 17.0.0 - 2026-12-07
 
 ### 💥 Breaking Changes
