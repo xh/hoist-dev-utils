@@ -17,7 +17,12 @@ import {
 } from '../packages/hoist-cli/src/xh-server/app.mts';
 import {parseArgs, plan, rolesOf} from '../packages/hoist-cli/src/xh-server/args.mts';
 import {main} from '../packages/hoist-cli/src/xh-server/cli.mts';
-import {followLog, grepRegExp, lastOwner} from '../packages/hoist-cli/src/xh-server/commands.mts';
+import {
+    followLog,
+    grepRegExp,
+    lastOwner,
+    runningSlot
+} from '../packages/hoist-cli/src/xh-server/commands.mts';
 import {pickSlot, portFor, slotOf} from '../packages/hoist-cli/src/xh-server/ports.mts';
 import {
     fitsRole,
@@ -197,6 +202,15 @@ describe('ports', () => {
     it('keeps the previous slot while both its ports are free', () => {
         assert.equal(pickSlot({previous: 3, busy: new Set([3000])}), 3);
         assert.equal(pickSlot({previous: 3, busy: new Set([8083])}), 0);
+    });
+
+    it('restart keeps only the slot a server runs on', () => {
+        const view = (rsbuild: number | null, grails: number | null) =>
+            ({rsbuild: {port: rsbuild}, grails: {port: grails}}) as any;
+        assert.equal(runningSlot(view(3002, 8082)), 2);
+        assert.equal(runningSlot(view(3004, null)), 4);
+        assert.equal(runningSlot(view(null, 8083)), 3);
+        assert.equal(runningSlot(view(null, null)), null);
     });
 
     it('takes the first slot with both ports free', () => {

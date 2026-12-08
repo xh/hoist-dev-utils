@@ -336,8 +336,10 @@ config factory, like `configureRsbuild()`.
 `xh-server` runs a Hoist app's two local dev servers: Rsbuild, through the app's `start` script in
 `client-app`, and Grails, through `./gradlew bootRun`. It starts each one in the background, so it
 outlives the shell or agent that started it, and logs its output to a file. Each app checkout or
-worktree gets its own port pair: the first free of 3000/8080, 3001/8081 and so on. Rsbuild proxies
-to the Grails server of its own pair.
+worktree gets its own port pair: the first free of 3000/8080, 3001/8081 and so on. A server that
+starts while its other server runs joins that pair. A restart keeps the pair the stack runs on, so
+open browser tabs still reach it. Rsbuild proxies to the Grails server of its
+own pair.
 
 It works for any repo or worktree with a Grails `build.gradle` at its root and a
 `client-app/package.json` on `@xh/hoist`, set up for [local checkouts](#local-checkouts). It runs

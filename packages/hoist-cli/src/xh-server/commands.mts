@@ -215,7 +215,14 @@ function reportRunning(stack: Stack, role: Role, view: RoleView, plan: Plan) {
     if (envDiffers || loginDiffers) console.log(`${role}: restart it to change its environment`);
 }
 
-async function startRoles(root: string, roles: Role[], launch: Launch, plan: Plan) {
+/** previous: the slot to keep if still free. Only restart passes one, so start takes the first free. */
+async function startRoles(
+    root: string,
+    roles: Role[],
+    launch: Launch,
+    plan: Plan,
+    previous: number | null = null
+) {
     let sc = await scan([root], false);
     // A server another command is stopping: let it finish, then start it fresh.
     const deadline = Date.now() + 15_000;
@@ -229,7 +236,7 @@ async function startRoles(root: string, roles: Role[], launch: Launch, plan: Pla
     const runningPort = view.grails.port ?? view.rsbuild.port;
     const slot = pickSlot({
         current: runningPort != null ? slotOf(runningPort) : null,
-        previous: slotOf(states.grails?.port ?? states.rsbuild?.port ?? -1),
+        previous,
         busy: await busyPorts(stack, sc.stacks, sc.ports)
     });
     if (slot === null) fail(`no free port pair in 3000-${2999 + SLOTS} / 8080-${8079 + SLOTS}`);
@@ -262,8 +269,17 @@ export async function start(root: string, plan: Plan) {
 // ---- Restart ------------------------------------------------------------------------------
 
 /**
+ * The slot a restart keeps: the one a server of the stack runs on, or null if none runs. A
+ * stopped server's state file holds a stale port, so a restart of a stopped stack acts as start.
+ */
+export function runningSlot(view: Record<Role, RoleView>): number | null {
+    return slotOf(view.grails.port ?? view.rsbuild.port ?? -1);
+}
+
+/**
  * Like start, but each setting not given keeps the one the server last ran with: the Grails
  * agent login and --grails-env, and --rsbuild-env. Each server reads the checkouts file afresh.
+ * A stack that runs keeps its port pair, so open browser tabs still reach it.
  */
 export async function restart(root: string, plan: Plan) {
     const {roles} = plan;
@@ -282,8 +298,9 @@ export async function restart(root: string, plan: Plan) {
         owner: plan.owner
     };
     if (launch.agentLogin && roles.includes('grails')) checkAgentLogin(root, stack.app);
+    const previous = runningSlot(stack.view);
     await stop(root, roles);
-    await startRoles(root, roles, launch, plan);
+    await startRoles(root, roles, launch, plan, previous);
 }
 
 // ---- Stop ---------------------------------------------------------------------------------

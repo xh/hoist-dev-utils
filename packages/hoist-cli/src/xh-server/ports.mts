@@ -34,7 +34,7 @@ export function roleOfPort(port: number): Role {
  * The slot for a stack's next start, or null if none is free.
  *
  * current: the slot a server of this stack runs on now - the other must join it.
- * previous: the slot this stack used last, kept if still free, so its ports stay put.
+ * previous: the slot to keep if still free, so a restart leaves the stack's ports in place.
  * busy: ports in use or claimed by other stacks.
  */
 export function pickSlot(opts: {

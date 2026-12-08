@@ -203,7 +203,8 @@ export const HELP = `xh-server: run a Hoist app's dev servers, Rsbuild and Grail
 
 Works for any Hoist app: a repo or worktree with a Grails build.gradle at its root and a
 client-app/package.json on @xh/hoist. Each stack gets a port pair: Rsbuild on 3000+n, Grails on
-8080+n.
+8080+n. start takes the first free pair, or joins the pair its other server runs on. restart
+keeps the pair the stack runs on.
 
   xh-server status  [--all] [--json]   the stack for this folder (--all: every stack)
   xh-server start   [rsbuild|grails]   start what isn't running (returns at once)
