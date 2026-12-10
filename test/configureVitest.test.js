@@ -265,6 +265,20 @@ describe('configureVitest', () => {
             });
         });
 
+        it('dedupes the inlineSingletons the app has, after the test singletons', () => {
+            const root = makeApp({
+                checkout: {version: '89.0.0-SNAPSHOT'},
+                deps: [['react'], ['extra-lib']]
+            });
+            useCheckouts(root, {'@xh/hoist': '../hoist-react'});
+            const {resolve} = configureVitest({
+                appCode: 'x',
+                root,
+                inlineSingletons: ['extra-lib', 'missing-lib']
+            });
+            assert.deepEqual(resolve.dedupe, ['react', 'extra-lib']);
+        });
+
         it('uses a worktree the checkouts file lists by absolute path', () => {
             const root = makeApp({checkout: {version: '89.0.0'}}),
                 worktree = path.join(tmpRoot, `wt${fixtureCount}`, 'hoist-react');

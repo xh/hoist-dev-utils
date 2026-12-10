@@ -106,7 +106,7 @@ describe('INLINE_HOIST_SINGLETONS', () => {
     it('lists React and ag-Grid, frozen', () => {
         assert.deepEqual(
             [...INLINE_HOIST_SINGLETONS],
-            ['react', 'react-dom', 'ag-grid-react', 'ag-grid-community']
+            ['react', 'react-dom', 'ag-grid-react', 'ag-grid-community', 'ag-grid-enterprise']
         );
         assert.ok(Object.isFrozen(INLINE_HOIST_SINGLETONS));
     });

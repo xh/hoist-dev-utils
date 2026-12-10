@@ -122,6 +122,21 @@ describe('configureRsbuild', () => {
             assert.equal(resolve.alias['@xh/hoist'], checkout);
         });
 
+        it('shares ag-grid-enterprise and the inlineSingletons the app installs', async () => {
+            write(file, JSON.stringify({'@xh/hoist': './hoist-react'}));
+            ['ag-grid-enterprise', 'extra-lib'].forEach(name =>
+                write(
+                    path.join(appRoot, 'node_modules', name, 'package.json'),
+                    JSON.stringify({name, version: '1.0.0'})
+                )
+            );
+            const nm = path.join(appRoot, 'node_modules'),
+                {resolve} = await configure({inlineSingletons: ['extra-lib', 'missing-lib']});
+            assert.equal(resolve.alias['ag-grid-enterprise'], path.join(nm, 'ag-grid-enterprise'));
+            assert.equal(resolve.alias['extra-lib'], path.join(nm, 'extra-lib'));
+            assert.equal(resolve.alias['missing-lib'], undefined);
+        });
+
         it('ignores the file for a production build', async () => {
             write(file, '{oops');
             await assert.doesNotReject(() => configure({prodBuild: true}));

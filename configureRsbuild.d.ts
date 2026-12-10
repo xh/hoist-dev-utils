@@ -72,6 +72,11 @@ declare namespace configureRsbuild {
          */
         resolveAliases?: Record<string, string | string[] | false>;
         /**
+         * More packages to share as one copy with local checkouts, beyond React, ag-Grid
+         * (enterprise included) and the checkouts' peers. Shared only when the app installs them.
+         */
+        inlineSingletons?: string[];
+        /**
          * Overrides for SWC options, applied on top of the defaults - either an object to
          * deep-merge, or a function receiving the options to mutate or replace.
          */

@@ -95,6 +95,9 @@ const hoistReactPkg = resolveAppPackage('@xh/hoist', basePath),
  * @param {Object} [env.resolveAliases] - object mapping for custom module resolution. Each local
  *      checkout, and each package it shares with the app, gets an alias that replaces any app
  *      alias for the same name.
+ * @param {string[]} [env.inlineSingletons] - more packages to share as one copy with local
+ *      checkouts, beyond React, ag-Grid (enterprise included) and the checkouts' peers. Shared only
+ *      when the app installs them. Use for a library whose state must be global, such as a license.
  * @param {string} [env.baseUrl] - root path prepended to all relative URLs called via FetchService. Defaults to
  *      `/api/`, a root path that will cause the request to be proxied to the Grails backend at `devHost:devGrailsPort`.
  * @param {string[]} [env.extraIncludePaths] - additional paths to transpile via settings shared with app-level and
@@ -252,7 +255,8 @@ async function configureRsbuild(env) {
             appRoot: basePath,
             specs: (checkouts?.packages ?? []).map(it => ({name: it.id, path: it.path})),
             hoistPath,
-            inlineHoist
+            inlineHoist,
+            extraSingletons: env.inlineSingletons
         }),
         inlinePackages = inlinePlan.packages;
 

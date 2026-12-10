@@ -224,6 +224,26 @@ describe('planInlinePackages', () => {
             assert.equal(shared.msw, undefined);
         });
 
+        // A checkout that sets the AG Grid license must set it on the app's copy.
+        it('shares ag-grid-enterprise when a checkout installs its own copy', () => {
+            const w = makeWorkspace({
+                    appDeps: {react: '19.3.1', 'ag-grid-enterprise': '36.3.0'},
+                    packages: {
+                        'acme-hoist': {
+                            peerDependencies: {'@xh/hoist': '*'},
+                            devDependencies: {'ag-grid-enterprise': '36.3.0'}
+                        }
+                    }
+                }),
+                p = plan(w, 'acme-hoist');
+            assert.deepEqual(sharedMap(p)['ag-grid-enterprise'], {
+                name: 'ag-grid-enterprise',
+                dir: path.join(w.appRoot, 'node_modules', 'ag-grid-enterprise'),
+                source: 'app'
+            });
+            assert.deepEqual(p.warnings, []);
+        });
+
         it("takes a peer the app does not install from Hoist's own dependencies", () => {
             const w = makeWorkspace({
                     packages: {'acme-hoist': {peerDependencies: {mobx: '^6'}}}

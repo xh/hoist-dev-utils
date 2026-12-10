@@ -76,8 +76,8 @@ const HOIST_IMPORT = /^@xh\/hoist(?=\/|$)/;
  * globs match under the root only.
  *
  * Takes the same `env` object as `configureRsbuild()`. App identity, `baseUrl`,
- * `extraIncludePaths`, `extraExcludePaths`, `resolveAliases` and `swcOptions` apply as in the
- * build. Other build options are ignored - `extraModuleRules` with a warning.
+ * `extraIncludePaths`, `extraExcludePaths`, `resolveAliases`, `inlineSingletons` and `swcOptions`
+ * apply as in the build. Other build options are ignored - `extraModuleRules` with a warning.
  *
  * @param {Object} env - config passed in from the app's Vitest config.
  * @param {string} env.appCode - as for configureRsbuild(), baked into tests as XH.appCode.
@@ -90,6 +90,8 @@ const HOIST_IMPORT = /^@xh\/hoist(?=\/|$)/;
  * @param {string[]} [env.extraExcludePaths] - paths not to compile, as in the build.
  * @param {Object} [env.resolveAliases] - module aliases, as in the build. A key ending in `$`
  *      matches that exact import only, and a value starting with `.` is relative to the root.
+ * @param {string[]} [env.inlineSingletons] - more packages to share with local checkouts, as in
+ *      the build.
  * @param {Object|Function} [env.swcOptions] - SWC overrides, as in the build - an object to
  *      deep-merge, or a function receiving the options. Any `env` (preset-env) key is dropped, as
  *      SWC rejects it alongside `jsc.target`.
@@ -134,7 +136,7 @@ function createConfig(env) {
             specs: (checkouts?.packages ?? []).map(it => ({name: it.id, path: it.path})),
             hoistPath,
             inlineHoist,
-            extraSingletons: INLINE_TEST_SINGLETONS
+            extraSingletons: [...INLINE_TEST_SINGLETONS, ...(env.inlineSingletons ?? [])]
         }),
         inlinePackages = inlinePlan.packages,
         anyInline = inlineHoist || inlinePackages.length > 0;

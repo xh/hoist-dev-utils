@@ -217,12 +217,22 @@ app:
 
 - every `peerDependency` of a checkout
 - `@xh/hoist`, from the hoist-react checkout when the file lists one
-- React, react-dom and ag-Grid, if the app has them
+- React, react-dom and ag-Grid (`ag-grid-community`, `ag-grid-react` and `ag-grid-enterprise`), if
+  the app has them
+- each package in the `inlineSingletons` option, if the app has it
 
 A shared package resolves to a checkout if it is one, else to the app's copy. A peer that the app
 does not install resolves to Hoist's own copy. All other dependencies of the package resolve from
 its checkout, as its lockfile lays them out. A companion package must declare Hoist, React and any
 other library it shares with the app as `peerDependencies`.
+
+Use `inlineSingletons` for a package that a checkout lists under `dependencies` or
+`devDependencies` but that must still be one copy, because it holds global state. AG Grid's
+license key is an example, and the build shares `ag-grid-enterprise` by default for this reason:
+
+```js
+configureRsbuild({appCode: 'myApp', inlineSingletons: ['highcharts']});
+```
 
 The build fails fast if a checkout is missing, holds another package, has no `node_modules`, or
 lacks a required peer. It warns if a peer range does not match the version the app runs, or if a
@@ -296,7 +306,7 @@ warns about keys it does not know.
 | Option | In tests |
 |---|---|
 | `appCode` (required), `appName`, `appVersion`, `appBuild`, `baseUrl` | Set in `XH`, with the build defaults |
-| `extraIncludePaths`, `extraExcludePaths`, `resolveAliases`, `swcOptions` | As in the build. An alias value that starts with `.` is relative to the root. `swcOptions` drops any `env` key, which SWC rejects with `jsc.target`. |
+| `extraIncludePaths`, `extraExcludePaths`, `resolveAliases`, `inlineSingletons`, `swcOptions` | As in the build. An alias value that starts with `.` is relative to the root. `swcOptions` drops any `env` key, which SWC rejects with `jsc.target`. |
 | `extraModuleRules` | Ignored, with a warning. Rspack rules cannot run under Vite. |
 | Other build options | Ignored |
 | `root` | Project root. Default: the current directory. |
