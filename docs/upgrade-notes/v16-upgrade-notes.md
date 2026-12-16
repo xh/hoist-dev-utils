@@ -21,11 +21,11 @@ The v17 upgrade notes later replace the `--env-mode inlineHoist` setup below wit
    configuration" shows. Options carry over 1:1, except: `babelPresetEnvOptions` becomes
    `swcOptions`, `terserOptions` becomes `minifyOptions`, `stats` / `infrastructureLoggingLevel`
    become `logLevel`, `babelIncludePaths` / `babelExcludePaths` become `extraIncludePaths` /
-   `extraExcludePaths` (v16 and v17 still accept the old names, with a deprecation warning), and
-   `devServerOptions.proxy` entries use http-proxy-middleware v3 names (`pathFilter`, not
-   `context`). `analyzeBundles` has no replacement option and is rejected - drop it and use
-   Rsdoctor, as that README section describes. The renamed options are rejected too, each with a
-   pointer to its replacement, so nothing carries over silently.
+   `extraExcludePaths` (v16 and v17.0 accept the old names with a deprecation warning, v17.1
+   rejects them), and `devServerOptions.proxy` entries use http-proxy-middleware v3 names
+   (`pathFilter`, not `context`). `analyzeBundles` has no replacement option and is rejected - drop
+   it and use Rsdoctor, as that README section describes. The renamed options are rejected too, each
+   with a pointer to its replacement, so nothing carries over silently.
 3. Update scripts: `webpack-dev-server` becomes `rsbuild dev`, `webpack --env prodBuild` becomes
    `rsbuild build --env-mode prod`, `--env inlineHoist` becomes `--env-mode inlineHoist`, and
    `--no-live-reload` becomes `XH_DEV_LIVE_RELOAD=false` (a gitignored `.env.local` is the place
