@@ -91,9 +91,10 @@ Typical `package.json` scripts:
 
 Under pnpm, add `@rsbuild/core` to the app's `publicHoistPattern` so the `rsbuild` bin is on the
 script path; yarn and npm hoist it with no configuration. Unrecognized options are reported in the
-build banner. Options with no equivalent here (`babelPresetEnvOptions`, `terserOptions`, `stats`,
-`infrastructureLoggingLevel`, `analyzeBundles`) are rejected with a pointer to their replacements
-(`swcOptions`, `minifyOptions`, `logLevel`, `RSDOCTOR=true`).
+build banner. Options from v15 and earlier (`babelIncludePaths`, `babelExcludePaths`,
+`babelPresetEnvOptions`, `terserOptions`, `stats`, `infrastructureLoggingLevel`, `analyzeBundles`)
+are rejected with a pointer to their replacements (`extraIncludePaths`, `extraExcludePaths`,
+`swcOptions`, `minifyOptions`, `logLevel`, `RSDOCTOR=true`).
 
 Bundle analysis ships with Rsbuild, not with this package: add `@rsdoctor/rspack-plugin` to the app
 and build with `RSDOCTOR=true`, and Rsbuild registers and launches
@@ -671,10 +672,8 @@ The build turns an app's `CHANGELOG.md` into the JSON that hoist-react's `Change
 in-app. It reads the file with the same parser as `xh-changelog`, so a bullet keeps all of its
 lines. App changelogs can wrap bullets and nest sub-bullets the way library changelogs do.
 
-The JSON keeps the shape that older hoist-react versions read: plain-text items in `parsed`, with
-wrapped lines joined and each sub-bullet appended after a ` • `. It also adds a `sections` list
-of markdown items, which hoist-react releases after 91.0 render with code spans, links and nested
-lists.
+Each release's entries are markdown, grouped by `###` section. hoist-react renders them with code
+spans, links and nested lists.
 
 ## Shared GitHub Actions
 

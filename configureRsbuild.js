@@ -101,10 +101,9 @@ const hoistReactPkg = resolveAppPackage('@xh/hoist', basePath),
  * @param {string} [env.baseUrl] - root path prepended to all relative URLs called via FetchService. Defaults to
  *      `/api/`, a root path that will cause the request to be proxied to the Grails backend at `devHost:devGrailsPort`.
  * @param {string[]} [env.extraIncludePaths] - additional paths to transpile via settings shared with app-level and
- *      @xh/hoist code. Intended for custom packages. Accepted as `babelIncludePaths` for back-compat with v15 and
- *      earlier configs - that alias is deprecated and warns, as nothing here runs Babel any longer.
+ *      @xh/hoist code. Intended for custom packages. Replaces `babelIncludePaths`, which is rejected if passed.
  * @param {string[]} [env.extraExcludePaths] - paths to exclude from transpiling. An example use would be a local
- *      package with a nested node_modules folder. Accepted as `babelExcludePaths` for back-compat, as above.
+ *      package with a nested node_modules folder. Replaces `babelExcludePaths`, which is rejected if passed.
  * @param {Object[]} [env.extraModuleRules] - additional Rspack module rules, added ahead of the built-in rules so
  *      they can claim app-specific file types. Any loaders referenced should be declared as devDependencies of the
  *      app itself - under isolated node_modules layouts (e.g. pnpm), loaders not declared by the app will fail to
@@ -206,12 +205,8 @@ async function configureRsbuild(env) {
         devGrailsPort = Number(env.devGrailsPort) || 8080,
         devWebpackPort = Number(env.devWebpackPort) || 3000,
         devServerOptions = env.devServerOptions || {},
-        extraIncludePaths = (env.extraIncludePaths || env.babelIncludePaths || []).map(
-            safeRealpath
-        ),
-        extraExcludePaths = (env.extraExcludePaths || env.babelExcludePaths || []).map(
-            safeRealpath
-        ),
+        extraIncludePaths = (env.extraIncludePaths || []).map(safeRealpath),
+        extraExcludePaths = (env.extraExcludePaths || []).map(safeRealpath),
         extraModuleRules = env.extraModuleRules || [],
         contextRoot = env.contextRoot || '/',
         copyPublicAssets = parseFlag(env.copyPublicAssets, true),
@@ -228,14 +223,6 @@ async function configureRsbuild(env) {
         sourceMaps = parseFlag(env.sourceMaps, true),
         buildDate = new Date();
 
-    for (const [oldName, newName] of [
-        ['babelIncludePaths', 'extraIncludePaths'],
-        ['babelExcludePaths', 'extraExcludePaths']
-    ]) {
-        if (env[oldName] && !env[newName]) {
-            logMsg(`⚠️  "${oldName}" is deprecated - rename it to "${newName}".`);
-        }
-    }
     // Local checkouts from xh-checkouts.local.json. Not read for prod builds, which always use the
     // installed packages. Throws here, before any output, for a bad file or checkout.
     const checkouts = prodBuild ? null : resolveCheckouts({start: basePath}),
@@ -354,7 +341,7 @@ async function configureRsbuild(env) {
 
     // Parse CHANGELOG.md to JSON (or write an empty fallback), then install a resolver alias to
     // the synthetic import path used by XH.changelogService.
-    resolveAliases['@xh/app-changelog.json'] = await writeChangelogJson(
+    resolveAliases['@xh/app-changelog.json'] = writeChangelogJson(
         basePath,
         parseChangelog,
         appVersion
@@ -862,11 +849,13 @@ const compressionPlugins = precompressAssets => {
     ];
 };
 
-// v15 (webpack / Babel / Terser) options with no direct equivalent here. Rejected loudly rather
+// v15 (webpack / Babel / Terser) options that were renamed or dropped. Rejected loudly rather
 // than ignored, so a config ported from a `webpack.config.js` does not silently lose settings it
 // relied upon.
 function rejectUnsupported(env) {
     const rejected = {
+        babelIncludePaths: 'use `extraIncludePaths`',
+        babelExcludePaths: 'use `extraExcludePaths`',
         babelPresetEnvOptions: 'use `swcOptions` to adjust SWC / preset-env behavior',
         terserOptions:
             'use `minifyOptions` (same `compress` / `mangle` / `format` shape) for the SWC minimizer',

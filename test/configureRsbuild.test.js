@@ -56,6 +56,17 @@ async function configure(env = {}) {
 // Specs
 //------------------------
 describe('configureRsbuild', () => {
+    it('rejects a renamed option with a pointer to its replacement', async () => {
+        await assert.rejects(
+            () => configure({babelIncludePaths: ['lib']}),
+            /"babelIncludePaths" is not supported .* use `extraIncludePaths`/
+        );
+        await assert.rejects(
+            () => configure({babelExcludePaths: ['lib']}),
+            /"babelExcludePaths" is not supported .* use `extraExcludePaths`/
+        );
+    });
+
     describe('devLazyCompilation', () => {
         it('leaves lazy compilation to the Rsbuild default when unset', async () => {
             const {dev} = await configure();

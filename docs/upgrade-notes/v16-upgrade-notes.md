@@ -21,7 +21,7 @@ The v17 upgrade notes later replace the `--env-mode inlineHoist` setup below wit
    configuration" shows. Options carry over 1:1, except: `babelPresetEnvOptions` becomes
    `swcOptions`, `terserOptions` becomes `minifyOptions`, `stats` / `infrastructureLoggingLevel`
    become `logLevel`, `babelIncludePaths` / `babelExcludePaths` become `extraIncludePaths` /
-   `extraExcludePaths` (old names still accepted, with a deprecation warning), and
+   `extraExcludePaths` (v16 and v17 still accept the old names, with a deprecation warning), and
    `devServerOptions.proxy` entries use http-proxy-middleware v3 names (`pathFilter`, not
    `context`). `analyzeBundles` has no replacement option and is rejected - drop it and use
    Rsdoctor, as that README section describes. The renamed options are rejected too, each with a

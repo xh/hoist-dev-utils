@@ -62,10 +62,6 @@ declare namespace configureRsbuild {
         extraIncludePaths?: string[];
         /** Paths to exclude from transpiling, e.g. a local package's nested node_modules. */
         extraExcludePaths?: string[];
-        /** @deprecated renamed to `extraIncludePaths`. */
-        babelIncludePaths?: string[];
-        /** @deprecated renamed to `extraExcludePaths`. */
-        babelExcludePaths?: string[];
         /**
          * Module aliases. Each local checkout, and each package it shares with the app, gets an
          * alias that replaces any app alias for the same name.

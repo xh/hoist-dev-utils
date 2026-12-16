@@ -13,7 +13,6 @@ const assert = require('node:assert/strict'),
     {after, afterEach, beforeEach, describe, it, mock} = require('node:test');
 
 const configureVitest = require('../configureVitest'),
-    devUtilsPkg = require('../package.json'),
     devUtilsDir = path.resolve(__dirname, '..');
 
 //------------------------
@@ -77,7 +76,7 @@ function resolveShared(config, source) {
 }
 
 // Keep the env vars the preset sets from leaking between tests.
-const ENV_KEYS = ['TZ', 'XH_CHECKOUTS', 'XH_VITEST_PRESET_VERSION', 'XH_VITEST_INLINE_HOIST_CFG'];
+const ENV_KEYS = ['TZ', 'XH_CHECKOUTS', 'XH_VITEST_INLINE_HOIST_CFG'];
 let savedEnv, warnings;
 beforeEach(() => {
     savedEnv = Object.fromEntries(ENV_KEYS.map(k => [k, process.env[k]]));
@@ -190,11 +189,10 @@ describe('configureVitest', () => {
             assert.ok(!re.test(`${pkgDir}-other/index.js`));
         });
 
-        it('sets TZ and the preset version for workers to inherit', () => {
+        it('sets TZ for workers to inherit', () => {
             process.env.TZ = 'UTC';
             configureVitest({appCode: 'x', root: makeApp()});
             assert.equal(process.env.TZ, 'America/New_York');
-            assert.equal(process.env.XH_VITEST_PRESET_VERSION, devUtilsPkg.version);
 
             configureVitest({appCode: 'x', root: makeApp(), timeZone: 'Asia/Tokyo'});
             assert.equal(process.env.TZ, 'Asia/Tokyo');

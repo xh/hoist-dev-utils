@@ -125,8 +125,8 @@ function createConfig(env) {
         inlineHoist = !!checkouts?.hoist,
         hoistPath = selfHost ? root : inlineHoist ? checkouts.hoist.path : resolveHoistPath(root),
         toRealPath = p => safeRealpath(path.resolve(root, p)),
-        extraIncludePaths = (env.extraIncludePaths || env.babelIncludePaths || []).map(toRealPath),
-        extraExcludePaths = (env.extraExcludePaths || env.babelExcludePaths || []).map(toRealPath),
+        extraIncludePaths = (env.extraIncludePaths || []).map(toRealPath),
+        extraExcludePaths = (env.extraExcludePaths || []).map(toRealPath),
         include = env.include ?? ['src/**/*.spec.{ts,tsx}'],
         setupFiles = _.castArray(env.setupFiles ?? []),
         timeZone = env.timeZone === undefined ? 'America/New_York' : env.timeZone,
@@ -161,10 +161,8 @@ function createConfig(env) {
     const replacedAliases = replacedAppAliases(env.resolveAliases, inlinePlan.shared);
     replacedAliases.forEach(key => warn(`App alias "${key}" replaced by an inline shared copy.`));
 
-    // Set in the main process, so test workers inherit them. Nothing reads the preset version yet -
-    // it is there for `@xh/hoist/test-support` to check against a minimum of its own.
+    // Set in the main process, so test workers inherit it.
     if (timeZone != null) process.env.TZ = timeZone;
-    process.env.XH_VITEST_PRESET_VERSION = devUtilsPkg.version;
 
     // Inline mode: dedupe the shared packages the app has its own copy of - singletons and the
     // peers of inline packages. Hoist and the checkouts are aliased below. See
@@ -181,8 +179,7 @@ function createConfig(env) {
             .map(it => ({find: it.name, replacement: it.dir})),
         hoistCopies = inlinePlan.shared.filter(it => it.source === 'hoist');
 
-    // Pass the Node hook its settings through a private variable. Reusing XH_INLINE_HOIST would
-    // leave inline mode on for the rest of a watch session.
+    // Pass the Node hook its settings through a private variable.
     if (anyInline) {
         process.env.XH_VITEST_INLINE_HOIST_CFG = JSON.stringify({
             fromDirs: [
@@ -191,9 +188,7 @@ function createConfig(env) {
             ],
             singletons: [
                 ...inlineSingletons.map(name => ({name, from: root})),
-                ...inlinePlan.shared
-                    .filter(it => it.source === 'hoist')
-                    .map(it => ({name: it.name, from: nodeModulesParent(it.dir)}))
+                ...hoistCopies.map(it => ({name: it.name, from: nodeModulesParent(it.dir)}))
             ]
         });
     } else {

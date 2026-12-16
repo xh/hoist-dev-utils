@@ -85,10 +85,6 @@ export function hasCommand(cmd: string): boolean {
     return dirs.some(d => exts.some(e => isFile(path.join(d, cmd + e))));
 }
 
-export function expandTilde(p: string): string {
-    return p === '~' || p.startsWith('~/') ? path.join(HOME, p.slice(1)) : p;
-}
-
 export function tilde(p: string | null | undefined): string {
     if (!p) return '';
     return p.startsWith(HOME + path.sep) ? '~' + p.slice(HOME.length) : p;
