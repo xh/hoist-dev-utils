@@ -21,8 +21,11 @@ import {
     followLog,
     grepRegExp,
     lastOwner,
+    restartLaunch,
+    rsbuildEnv,
     runningSlot
 } from '../packages/hoist-cli/src/xh-server/commands.mts';
+import {lanUrls} from '../packages/hoist-cli/src/xh-server/lan.mts';
 import {pickSlot, portFor, slotOf} from '../packages/hoist-cli/src/xh-server/ports.mts';
 import {
     fitsRole,
@@ -445,6 +448,113 @@ describe('owner', () => {
         assert.equal(lastOwner({rsbuild, grails}), 'new');
         assert.equal(lastOwner({rsbuild, grails: {...grails, owner: null}}), 'old');
         assert.equal(lastOwner({rsbuild: null, grails: null}), null);
+    });
+});
+
+//------------------------
+// LAN
+//------------------------
+describe('--lan', () => {
+    const planOf = (...argv: string[]) => plan(parseArgs(argv), {});
+
+    it('is a switch for rsbuild, on start and restart', () => {
+        assert.equal(planOf('start', '--lan').lan, true);
+        assert.equal(planOf('restart', 'rsbuild', '--no-lan').lan, false);
+        assert.equal(planOf('restart').lan, null);
+        throwsUser(() => planOf('wait', '--lan'), /--lan only applies to start and restart/);
+        throwsUser(() => planOf('start', 'grails', '--lan'), /include rsbuild/);
+    });
+
+    it('rejects an XH_DEV_HOST that it would replace', () => {
+        const host = ['--rsbuild-env', 'XH_DEV_HOST=toolbox-local.xh.io'];
+        throwsUser(() => planOf('start', '--lan', ...host), /--lan and XH_DEV_HOST/);
+        assert.equal(planOf('restart', '--no-lan', ...host).lan, false);
+    });
+
+    it('binds Rsbuild to every interface, and leaves the host alone without it', () => {
+        const env = {A: '1'};
+        assert.deepEqual(rsbuildEnv({lan: true, rsbuildEnv: env}, 3002, 8082), {
+            A: '1',
+            XH_DEV_HOST: '0.0.0.0',
+            XH_DEV_PORT: '3002',
+            XH_DEV_GRAILS_PORT: '8082'
+        });
+        assert.ok(!('XH_DEV_HOST' in rsbuildEnv({lan: false, rsbuildEnv: env}, 3002, 8082)));
+    });
+
+    it('is kept by a restart, and conflicts with a saved XH_DEV_HOST', () => {
+        const rsbuild = {
+            version: 1,
+            role: 'rsbuild' as const,
+            root: '/r',
+            app: 'a',
+            port: 3000,
+            pid: 1,
+            startedAt: '2026-12-02T10:00:00Z',
+            checkouts: [],
+            env: {}
+        };
+        const on = {rsbuild: {...rsbuild, lan: true}, grails: null};
+        assert.equal(restartLaunch(planOf('restart'), on).lan, true);
+        assert.equal(restartLaunch(planOf('restart', '--no-lan'), on).lan, false);
+        assert.equal(restartLaunch(planOf('restart'), {rsbuild, grails: null}).lan, false);
+
+        const host = {rsbuild: {...rsbuild, env: {XH_DEV_HOST: '10.0.1.42'}}, grails: null};
+        const conflict = /--lan and XH_DEV_HOST/;
+        throwsUser(() => restartLaunch(planOf('restart', '--lan'), host), conflict);
+        assert.equal(restartLaunch(planOf('restart', '--lan', '--no-rsbuild-env'), host).lan, true);
+        throwsUser(
+            () => restartLaunch(planOf('restart', '--rsbuild-env', 'XH_DEV_HOST=x'), on),
+            conflict
+        );
+    });
+
+    it('gives a URL for each IPv4 address that another device can reach', () => {
+        const addr = (address: string, family = 'IPv4', internal = false) =>
+            ({address, family, internal}) as os.NetworkInterfaceInfo;
+        const urls = lanUrls(3001, {
+            lo0: [addr('127.0.0.1', 'IPv4', true)],
+            en0: [addr('fe80::1', 'IPv6'), addr('192.168.1.241')],
+            en13: [addr('169.254.219.22')],
+            utun4: [addr('100.90.12.17')]
+        });
+        assert.deepEqual(urls, ['http://192.168.1.241:3001', 'http://100.90.12.17:3001']);
+    });
+
+    it('shows in status as URLs while the server runs', async () => {
+        const root = makeApp(newDev(), 'toolbox');
+        process.env.XH_SERVER_STATE_DIR = path.join(tmp, 'lan-state');
+        const dir = stackDir(root);
+        const steps = [
+            {cmd: process.execPath, args: ['-e', 'setInterval(() => {}, 1000)'], cwd: tmp}
+        ];
+        const pid = startRunner(dir, 'rsbuild', steps, {});
+        try {
+            const state = {
+                version: 1,
+                role: 'rsbuild' as const,
+                root,
+                app: 'toolbox',
+                port: 3999,
+                pid,
+                startedAt: '2026-12-02T10:00:00.000Z',
+                checkouts: [],
+                env: {}
+            };
+            const urlsOf = async () => (await scan([root])).stacks.get(root)!.view.rsbuild.lanUrls;
+            writeRole(dir, {...state, lan: true});
+            assert.deepEqual(await urlsOf(), lanUrls(3999));
+            writeRole(dir, state);
+            assert.equal(await urlsOf(), null);
+
+            writeRole(dir, {...state, lan: true});
+            process.kill(-pid, 'SIGTERM');
+            for (let i = 0; i < 50 && pidAlive(pid); i++) await sleep(100);
+            assert.equal(await urlsOf(), null);
+        } finally {
+            if (pidAlive(pid)) process.kill(-pid, 'SIGKILL');
+            delete process.env.XH_SERVER_STATE_DIR;
+        }
     });
 });
 

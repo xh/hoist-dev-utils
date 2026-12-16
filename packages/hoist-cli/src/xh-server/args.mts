@@ -4,6 +4,7 @@
  *
  * Copyright © 2026 Extremely Heavy Industries Inc.
  */
+import {checkLan} from './lan.mts';
 import {fail, ROLES, type Env, type Role} from './util.mts';
 
 export const COMMANDS = ['status', 'start', 'wait', 'stop', 'restart', 'logs'] as const;
@@ -23,6 +24,7 @@ export interface Args {
     follow: boolean;
     owner: string | null;
     agentLogin: boolean | null;
+    lan: boolean | null;
     grailsEnv: string[] | null;
     noGrailsEnv: boolean;
     rsbuildEnv: string[] | null;
@@ -39,7 +41,7 @@ const FLAGS = {
     'no-grails-env': 'noGrailsEnv',
     'no-rsbuild-env': 'noRsbuildEnv'
 } as const;
-const SWITCHES = {'agent-login': 'agentLogin'} as const;
+const SWITCHES = {'agent-login': 'agentLogin', lan: 'lan'} as const;
 const VALUES = {dir: 'dir', owner: 'owner', grep: 'grep'} as const;
 const NUMBERS = {timeout: 'timeout', n: 'n'} as const;
 const LISTS = {'grails-env': 'grailsEnv', 'rsbuild-env': 'rsbuildEnv'} as const;
@@ -63,6 +65,7 @@ export function parseArgs(argv: string[]): Args {
         follow: false,
         owner: null,
         agentLogin: null,
+        lan: null,
         grailsEnv: null,
         noGrailsEnv: false,
         rsbuildEnv: null,
@@ -145,6 +148,7 @@ export function rolesOf(which: Role | null): Role[] {
 export interface Plan {
     roles: Role[];
     agentLogin: boolean | null;
+    lan: boolean | null;
     grailsEnv: Env | null;
     rsbuildEnv: Env | null;
     /** Who starts it: --owner, else XH_SERVER_OWNER. Null keeps the stack's last owner. */
@@ -193,10 +197,15 @@ export function plan(a: Args, env: NodeJS.ProcessEnv = process.env): Plan {
         if (!startLike) fail('--agent-login only applies to start and restart');
         if (!roles.includes('grails')) fail('--agent-login is for grails: include grails');
     }
+    if (a.lan !== null) {
+        if (!startLike) fail('--lan only applies to start and restart');
+        if (!roles.includes('rsbuild')) fail('--lan is for rsbuild: include rsbuild');
+        checkLan(a.lan, rsbuildEnv);
+    }
     if (a.owner !== null && !startLike) fail('--owner only applies to start and restart');
     if (a.follow && a.command !== 'logs') fail('--follow only applies to logs');
     const owner = startLike ? a.owner || env.XH_SERVER_OWNER || null : null;
-    return {roles, agentLogin: a.agentLogin, grailsEnv, rsbuildEnv, owner};
+    return {roles, agentLogin: a.agentLogin, lan: a.lan, grailsEnv, rsbuildEnv, owner};
 }
 
 export const HELP = `xh-server: run a Hoist app's dev servers, Rsbuild and Grails.
@@ -224,6 +233,9 @@ xh-checkouts set or remove, then restart.
 Environment, for that run only (.env files are untouched):
   --agent-login           grails: the app's throwaway agent login, from agentLogin in the app's
                           xh-server.json. --no-agent-login turns it off.
+  --lan                   rsbuild: listen on every network interface, so a phone can load the app.
+                          wait and status show the URLs. localhost still works. --no-lan turns it
+                          off.
   --grails-env KEY=VAL    grails: any variable. Repeat for more. --no-grails-env drops them.
   --rsbuild-env KEY=VAL   rsbuild: any variable, such as XH_DEV_LAZY_COMPILATION=false, except
                           XH_DEV_PORT and XH_DEV_GRAILS_PORT. --no-rsbuild-env drops them.

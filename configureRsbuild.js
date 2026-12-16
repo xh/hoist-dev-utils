@@ -150,7 +150,8 @@ const hoistReactPkg = resolveAppPackage('@xh/hoist', basePath),
  *      errors by default. Accepts webpack-dev-server's `{errors, runtimeErrors}` shape, mapped onto Rsbuild's
  *      `{errors, runtime}` (there is no Rsbuild equivalent of `warnings`). Dev-mode only.
  * @param {string} [env.devHost=localhost] - hostname for both local Grails and dev servers. Override for
- *      testing on alternate workstations or devices. Will be automatically set to lowercase. Dev-mode only.
+ *      testing on alternate workstations or devices. `0.0.0.0` serves on every network interface and
+ *      proxies to Grails on localhost. Will be automatically set to lowercase. Dev-mode only.
  * @param {number} [env.devGrailsPort] - port of local Grails server. Dev-mode only.
  * @param {number} [env.devWebpackPort] - port on which to start the dev server. (Historic name retained.) Dev-mode only.
  * @param {string} [env.devServerOpenPage] - path to auto-open when the dev server starts. Also where the dev
@@ -199,6 +200,8 @@ async function configureRsbuild(env) {
         devFastRefresh = devHmr && parseFlag(env.devFastRefresh, true) === true,
         devLazyCompilation = parseFlag(env.devLazyCompilation, true) === true,
         devHost = env.devHost ? env.devHost.toLowerCase() : 'localhost',
+        // A wildcard is an address to listen on, not one to connect to.
+        devGrailsHost = ['0.0.0.0', '::'].includes(devHost) ? 'localhost' : devHost,
         devHttps = prodBuild ? null : _.isPlainObject(env.devHttps) ? env.devHttps : !!env.devHttps,
         // Numbers, as an environment variable sets a string. Rsbuild reports a port set as a
         // string as "in use", because it compares it with the number it parsed.
@@ -670,7 +673,7 @@ async function configureRsbuild(env) {
                           ? [
                                 {
                                     pathFilter: baseUrl.slice(0, -1),
-                                    target: `http://${devHost}:${devGrailsPort}`,
+                                    target: `http://${devGrailsHost}:${devGrailsPort}`,
                                     pathRewrite: {[`^${baseUrl.slice(0, -1)}`]: ''},
                                     changeOrigin: true,
                                     secure: false,

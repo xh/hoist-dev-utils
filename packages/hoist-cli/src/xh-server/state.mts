@@ -39,6 +39,8 @@ export interface RoleState {
     env: Env;
     /** Grails: run with the app's agent login. */
     agentLogin?: boolean;
+    /** Rsbuild: listen on every network interface, from --lan. */
+    lan?: boolean;
     /** Who started it, from --owner or XH_SERVER_OWNER, else the stack's last owner. */
     owner?: string | null;
 }

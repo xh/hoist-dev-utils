@@ -96,6 +96,30 @@ describe('configureRsbuild', () => {
         });
     });
 
+    describe('dev server host', () => {
+        const hostAndTarget = async env => {
+            const {server} = await configure(env);
+            return [server.host, server.proxy[0].target];
+        };
+
+        it('is also the host of the Grails proxy target', async () => {
+            assert.deepEqual(await hostAndTarget({}), ['localhost', 'http://localhost:8080']);
+            assert.deepEqual(await hostAndTarget({devHost: '10.0.1.42'}), [
+                '10.0.1.42',
+                'http://10.0.1.42:8080'
+            ]);
+        });
+
+        it('proxies to localhost when the host is a wildcard', async () => {
+            for (const devHost of ['0.0.0.0', '::']) {
+                assert.deepEqual(await hostAndTarget({devHost}), [
+                    devHost,
+                    'http://localhost:8080'
+                ]);
+            }
+        });
+    });
+
     describe('history fallback', () => {
         let rewrites;
         before(async () => {

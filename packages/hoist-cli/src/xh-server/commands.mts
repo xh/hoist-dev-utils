@@ -19,6 +19,7 @@ import {
 import type {Plan} from './args.mts';
 import {rolesOf} from './args.mts';
 import {inspectCheckouts, isGradleId} from '../../lib/checkouts.js';
+import {checkLan, LAN_HOST, lanUrls} from './lan.mts';
 import {GRAILS_BASE, pickSlot, portFor, RSBUILD_BASE, SLOTS, slotOf} from './ports.mts';
 import {
     fitsRole,
@@ -57,6 +58,7 @@ import {
 /** What one start runs each server with. */
 interface Launch {
     agentLogin: boolean;
+    lan: boolean;
     grailsEnv: Env;
     rsbuildEnv: Env;
     /** From --owner or XH_SERVER_OWNER. Null keeps the stack's last owner. */
@@ -72,10 +74,15 @@ export function lastOwner(states: Record<Role, RoleState | null>): string | null
 
 // ---- Text ---------------------------------------------------------------------------------
 
-/** How a server runs, for start and status: its checkouts, agent login and variables. */
+function lanText(urls: string[]): string {
+    return `LAN ${urls.join(' ') || 'on, but this machine has no network address'}`;
+}
+
+/** How a server runs, for start and status: its checkouts, agent login, LAN URLs and variables. */
 function modeText(
     checkouts: {id: string; path: string; branch?: string | null}[],
     login: AgentLogin | null | undefined,
+    urls: string[] | null | undefined,
     env: Env | null | undefined
 ): string {
     const parts = [];
@@ -90,6 +97,7 @@ function modeText(
             `agent login ${login.user} / ${login.password}` + (login.note ? `, ${login.note}` : '')
         );
     }
+    if (urls) parts.push(lanText(urls));
     const entries = Object.entries(env ?? {});
     if (entries.length) parts.push('env ' + entries.map(([k, v]) => `${k}=${v}`).join(' '));
     return parts.length ? ` (${parts.join('; ')})` : '';
@@ -141,6 +149,20 @@ function checkoutsFor(root: string, role: Role, env: Env): Checkout[] {
         .map(({id, path}) => ({id, path}));
 }
 
+/** The variables Rsbuild runs with. The slot's ports last, so no saved --rsbuild-env moves them. */
+export function rsbuildEnv(
+    launch: Pick<Launch, 'lan' | 'rsbuildEnv'>,
+    port: number,
+    grailsPort: number
+): Env {
+    return {
+        ...launch.rsbuildEnv,
+        ...(launch.lan ? {XH_DEV_HOST: LAN_HOST} : {}),
+        XH_DEV_PORT: String(port),
+        XH_DEV_GRAILS_PORT: String(grailsPort)
+    };
+}
+
 function launchRole(
     stack: Stack,
     role: Role,
@@ -168,12 +190,7 @@ function launchRole(
         const gradlew = IS_WIN ? 'gradlew.bat' : './gradlew';
         steps = [{cmd: gradlew, args: ['bootRun', `--args=--server.port=${port}`], cwd: root}];
     } else {
-        // The slot's ports last, so no saved --rsbuild-env can move them.
-        env = {
-            ...launch.rsbuildEnv,
-            XH_DEV_PORT: String(port),
-            XH_DEV_GRAILS_PORT: String(grailsPort)
-        };
+        env = rsbuildEnv(launch, port, grailsPort);
         const clientDir = path.join(root, 'client-app');
         steps = [{cmd: packageManager(clientDir), args: ['run', 'start'], cwd: clientDir}];
     }
@@ -193,9 +210,10 @@ function launchRole(
         checkouts,
         env: roleEnv,
         owner,
-        ...(role === 'grails' ? {agentLogin: launch.agentLogin} : {})
+        ...(role === 'grails' ? {agentLogin: launch.agentLogin} : {lan: launch.lan})
     });
-    console.log(`${role}: starting${modeText(checkouts, login, roleEnv)} on ${port}`);
+    const urls = role === 'rsbuild' && launch.lan ? lanUrls(port) : null;
+    console.log(`${role}: starting${modeText(checkouts, login, urls, roleEnv)} on ${port}`);
 }
 
 /** Say how a server that already runs differs from what the command asked for. */
@@ -206,13 +224,16 @@ function reportRunning(stack: Stack, role: Role, view: RoleView, plan: Plan) {
     if (view.external) return;
     const state = stack.states[role];
     const login = state?.agentLogin ? agentLoginInfo(stack.root, stack.app) : null;
-    const mode = modeText(view.checkouts, login, view.env);
+    const mode = modeText(view.checkouts, login, view.lanUrls, view.env);
     if (mode) console.log(`${role}: runs with${mode}`);
     const askedEnv = role === 'grails' ? plan.grailsEnv : plan.rsbuildEnv;
     const envDiffers = askedEnv !== null && !isDeepStrictEqual(askedEnv, view.env);
     const loginDiffers =
         role === 'grails' && plan.agentLogin !== null && plan.agentLogin !== !!state?.agentLogin;
-    if (envDiffers || loginDiffers) console.log(`${role}: restart it to change its environment`);
+    const lanDiffers = role === 'rsbuild' && plan.lan !== null && plan.lan !== !!state?.lan;
+    if (envDiffers || loginDiffers || lanDiffers) {
+        console.log(`${role}: restart it to change its environment`);
+    }
 }
 
 /** previous: the slot to keep if still free. Only restart passes one, so start takes the first free. */
@@ -259,6 +280,7 @@ export async function start(root: string, plan: Plan) {
     if (plan.agentLogin && roles.includes('grails')) checkAgentLogin(root, appCode(root));
     const launch: Launch = {
         agentLogin: !!plan.agentLogin,
+        lan: !!plan.lan,
         grailsEnv: plan.grailsEnv ?? {},
         rsbuildEnv: plan.rsbuildEnv ?? {},
         owner: plan.owner
@@ -276,10 +298,23 @@ export function runningSlot(view: Record<Role, RoleView>): number | null {
     return slotOf(view.grails.port ?? view.rsbuild.port ?? -1);
 }
 
+/** A restart's settings: each one not given keeps the one the server last ran with. */
+export function restartLaunch(plan: Plan, last: Record<Role, RoleState | null>): Launch {
+    const launch: Launch = {
+        agentLogin: plan.agentLogin ?? !!last.grails?.agentLogin,
+        lan: plan.lan ?? !!last.rsbuild?.lan,
+        grailsEnv: plan.grailsEnv ?? last.grails?.env ?? {},
+        rsbuildEnv: plan.rsbuildEnv ?? last.rsbuild?.env ?? {},
+        owner: plan.owner
+    };
+    checkLan(launch.lan, launch.rsbuildEnv);
+    return launch;
+}
+
 /**
  * Like start, but each setting not given keeps the one the server last ran with: the Grails
- * agent login and --grails-env, and --rsbuild-env. Each server reads the checkouts file afresh.
- * A stack that runs keeps its port pair, so open browser tabs still reach it.
+ * agent login and --grails-env, and Rsbuild's --lan and --rsbuild-env. Each server reads the
+ * checkouts file afresh. A stack that runs keeps its port pair, so open browser tabs still reach it.
  */
 export async function restart(root: string, plan: Plan) {
     const {roles} = plan;
@@ -290,13 +325,7 @@ export async function restart(root: string, plan: Plan) {
             fail(`${role} was started outside xh-server: stop it, then start it here`);
         }
     }
-    const last = stack.states;
-    const launch: Launch = {
-        agentLogin: plan.agentLogin ?? !!last.grails?.agentLogin,
-        grailsEnv: plan.grailsEnv ?? last.grails?.env ?? {},
-        rsbuildEnv: plan.rsbuildEnv ?? last.rsbuild?.env ?? {},
-        owner: plan.owner
-    };
+    const launch = restartLaunch(plan, stack.states);
     if (launch.agentLogin && roles.includes('grails')) checkAgentLogin(root, stack.app);
     const previous = runningSlot(stack.view);
     await stop(root, roles);
@@ -402,6 +431,8 @@ export async function wait(root: string, which: Role | null, timeoutSecs: number
         }
         if (!pending.length) {
             console.log('up: ' + roles.map(r => `${r} ${view[r].port}`).join(', '));
+            const urls = roles.includes('rsbuild') ? view.rsbuild.lanUrls : null;
+            if (urls) console.log(lanText(urls));
             return;
         }
         if (Date.now() > deadline) fail(`timed out waiting for ${pending.join(', ')}`);
@@ -550,7 +581,7 @@ export async function status(root: string | null, showAll: boolean, asJson: bool
             const r = s[role];
             const where = r.port ? ` on ${r.port}` : '';
             const via = r.external ? ' (external)' : '';
-            const mode = modeText(r.checkouts, r.agentLogin, r.env);
+            const mode = modeText(r.checkouts, r.agentLogin, r.lanUrls, r.env);
             let exit = '';
             if (r.state === 'stopped' && r.stoppedByRequest) exit = ' (by xh-server)';
             else if (r.state === 'stopped' && r.exitCode !== null)

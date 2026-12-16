@@ -387,6 +387,7 @@ ones:
 | Option | Effect |
 |--------|--------|
 | `--agent-login` | Run Grails with the app's throwaway agent login. |
+| `--lan` | Serve the app to other devices on your network. See [Test on a phone](#test-on-a-phone). |
 | `--grails-env KEY=VAL` | Set a variable for Grails, for that run only. |
 | `--rsbuild-env KEY=VAL` | Set a variable for Rsbuild, for that run only, for example `XH_DEV_LAZY_COMPILATION=false`. Not `XH_DEV_PORT` or `XH_DEV_GRAILS_PORT`, which come from the stack's port pair. |
 | `--owner ID` | Tag the servers with who started them. `XH_SERVER_OWNER` sets it when the flag is not given. |
@@ -403,6 +404,34 @@ keeps the stack's last owner.
 
 Every Grails server runs with `APP_<APP>_MULTI_INSTANCE_ENABLED=false`, so two local servers of
 one app never join one Hazelcast cluster.
+
+### Test on a phone
+
+Start Rsbuild with `--lan` to open the app on a phone on the same network:
+
+```sh
+xh-server start --lan --agent-login
+xh-server wait
+# up: rsbuild 3000, grails 8080
+# LAN http://192.168.1.20:3000
+```
+
+`--lan` makes Rsbuild listen on every network interface, and `localhost` still works. `wait` and
+`status` show one URL for each of the machine's current addresses, such as Wi-Fi and a VPN. Use the
+one on the phone's network.
+
+An OAuth login fails at these URLs unless they are registered as callbacks. `--agent-login` avoids
+OAuth, if the app has one set up.
+
+If the app limits `grails.cors.allowedOriginPatterns` to `localhost` in local development, add a
+pattern for the LAN URL. Otherwise Grails can reject the phone's POST requests.
+
+Anyone on those networks can reach the app while it runs with `--lan`. `restart` keeps `--lan`, and
+`xh-server restart rsbuild --no-lan` turns it off. That covers Rsbuild only: Grails listens on every
+interface with or without `--lan`. Before you join a network you do not trust, stop both servers
+with `xh-server stop`.
+
+`--lan` sets `XH_DEV_HOST`, so you cannot also set that variable with `--rsbuild-env`.
 
 ### App settings
 
@@ -443,8 +472,8 @@ also gives the checkouts file as `record`, each entry with `id`, `path`, `branch
 `xh-checkouts set` would pick for `@xh/hoist` and `io.xh:hoist-core`. Each server, under `rsbuild`
 and `grails`, has its `state`, `port`, `pid`, `external`, `startedAt`, `env`, `owner`, `log`,
 `exitCode` and `stoppedByRequest`, plus `checkouts`: the `id`, `path` and `branch` of each checkout
-it started with. Grails adds `agentLogin`. Other tools read this output, so keep these fields
-stable.
+it started with. Grails adds `agentLogin`. Rsbuild adds `lanUrls`, which is null without `--lan`.
+Other tools read this output, so keep these fields stable.
 
 ## Favicons
 

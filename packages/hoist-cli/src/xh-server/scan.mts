@@ -13,6 +13,7 @@ import {
     HOIST_CORE,
     inspectCheckouts
 } from '../../lib/checkouts.js';
+import {lanUrls} from './lan.mts';
 import {roleOfPort} from './ports.mts';
 import {
     commandLines,
@@ -49,6 +50,11 @@ export interface RoleView {
     checkouts: {id: string; path: string; branch: string | null}[];
     /** Grails only. */
     agentLogin?: AgentLogin | null;
+    /**
+     * Rsbuild only. The URLs for another device if it runs with --lan, else null. Empty if this
+     * machine is on no network.
+     */
+    lanUrls?: string[] | null;
     /** Who started it: --owner or XH_SERVER_OWNER, else the stack's last owner. */
     owner: string | null;
 }
@@ -100,6 +106,7 @@ function stoppedView(role: Role): RoleView {
         owner: null
     };
     if (role === 'grails') ret.agentLogin = null;
+    else ret.lanUrls = null;
     return ret;
 }
 
@@ -183,6 +190,7 @@ export async function scan(extraRoots: string[], details = true): Promise<Scan> 
                 checkouts: state.checkouts.map(c => ({...c, branch: null})),
                 owner: state.owner ?? null
             });
+            if (state.lan) view.lanUrls = lanUrls(state.port);
         })
     );
 

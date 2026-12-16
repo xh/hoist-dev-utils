@@ -155,7 +155,10 @@ declare namespace configureRsbuild {
          * Default shows compilation errors only. Dev-mode only.
          */
         devClientOverlay?: boolean | {errors?: boolean; runtimeErrors?: boolean};
-        /** Hostname for both the local Grails and dev servers. Default 'localhost'. Dev-mode only. */
+        /**
+         * Hostname for both the local Grails and dev servers. Default 'localhost'. `0.0.0.0` serves
+         * on every network interface and proxies to Grails on localhost. Dev-mode only.
+         */
         devHost?: string;
         /** Port of the local Grails server. Default 8080. Dev-mode only. */
         devGrailsPort?: number | string;
