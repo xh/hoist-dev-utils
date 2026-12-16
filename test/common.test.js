@@ -17,7 +17,8 @@ const {
     checkRspackVersion,
     discoverClientApps,
     gitBranch,
-    isVersionBelow
+    isVersionBelow,
+    pathPrefixFilter
 } = require('../lib/common');
 
 describe('discoverClientApps', () => {
@@ -87,5 +88,16 @@ describe('gitBranch', () => {
         } finally {
             fs.rmSync(dir, {recursive: true, force: true});
         }
+    });
+});
+
+describe('pathPrefixFilter', () => {
+    it('matches the prefix and the paths below it, not a path that only begins with it', () => {
+        const filter = pathPrefixFilter('/api');
+        assert.ok(filter('/api'));
+        assert.ok(filter('/api/xh/version'));
+        assert.ok(!filter('/apiDocs'));
+        assert.ok(!filter('/apiDocs/index.html'));
+        assert.ok(!filter('/app'));
     });
 });

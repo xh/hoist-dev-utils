@@ -120,6 +120,26 @@ describe('configureRsbuild', () => {
         });
     });
 
+    describe('API proxy', () => {
+        async function proxyFor(env) {
+            return (await configure(env)).server.proxy[0];
+        }
+
+        it('matches the default API path and the paths below it', async () => {
+            const {pathFilter} = await proxyFor();
+            assert.ok(pathFilter('/api/xh/version'));
+            assert.ok(!pathFilter('/apiDocs'));
+        });
+
+        it('follows a custom baseUrl', async () => {
+            const {pathFilter, pathRewrite} = await proxyFor({baseUrl: '/xh-api/'});
+            assert.ok(pathFilter('/xh-api/xh/version'));
+            assert.ok(!pathFilter('/xh-apiDocs'));
+            assert.ok(!pathFilter('/api/xh/version'));
+            assert.deepEqual(pathRewrite, {'^/xh-api': ''});
+        });
+    });
+
     describe('history fallback', () => {
         let rewrites;
         before(async () => {
