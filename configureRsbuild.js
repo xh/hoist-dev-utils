@@ -47,12 +47,12 @@ const {
 } = require('./lib/hoistCompile');
 
 const {
-    INLINE_PACKAGES_VAR,
-    parseInlinePackages,
     planInlinePackages,
     replacedAppAliases,
     withInlineCacheDigest
 } = require('./lib/inlinePackages');
+
+const {CHECKOUTS_FILE, resolveCheckouts} = require('@xh/hoist-cli/lib/checkouts');
 
 // These are not deps of hoist-dev-utils but of the consuming app, so resolve them from the
 // app's own directory (basePath).
@@ -71,13 +71,17 @@ const hoistReactPkg = resolveAppPackage('@xh/hoist', basePath),
  *
  * Sample commands to run configurations produced by this method include:
  *      `rsbuild build --env-mode prod` to trigger a production build
- *      `rsbuild dev --env-mode inlineHoist` to run dev server w/hoist-react in inline mode
- *      `XH_INLINE_PACKAGES=@xh/hoist-chat-kit rsbuild dev` to run a companion package inline
+ *      `rsbuild dev` to run the dev server
+ *
+ * The dev server builds hoist-react and other packages from local checkouts when the repo's
+ * `xh-checkouts.local.json` lists them - see the README section "Local checkouts". Every
+ * peerDependency of such a package, plus `@xh/hoist` and React, resolves to a single copy shared
+ * with the app: the checkout where there is one. Its other dependencies resolve from its own
+ * checkout. Production builds ignore the file.
  *
  * Note that Rsbuild's CLI has no `--env key=value` flag. Build-time overrides (appVersion, appBuild)
  * flow in as environment variables - see the `{@link readCliEnv}` helper, which maps
- * `XH_APP_VERSION`, `XH_APP_BUILD`, `XH_PROD_BUILD`, `XH_INLINE_HOIST`, `XH_INLINE_PACKAGES`, etc.
- * onto env options.
+ * `XH_APP_VERSION`, `XH_APP_BUILD`, `XH_PROD_BUILD`, etc. onto env options.
  *
  * @param {Object} env - config passed in from the app's rsbuild config.
  * @param {string} env.appCode - short, internal code for the application - baked into client as XH.appCode. Should be
@@ -87,31 +91,20 @@ const hoistReactPkg = resolveAppPackage('@xh/hoist', basePath),
  * @param {string} [env.appVersion] - client version - baked into client as XH.appVersion
  * @param {string} [env.appBuild] - build/git tag - baked into client as XH.appBuild
  * @param {boolean} [env.prodBuild=false] - true to indicate this is a build (as opposed to run of the dev server)
- * @param {boolean} [env.inlineHoist=false] - true to use a locally checked-out copy of hoist-react
- *      when running the dev server, as opposed to using the downloaded dependency. This allows
- *      hoist-react developers to test plugin changes. Dev-mode only. The checkout is a sibling of
- *      the app's repo at `../../hoist-react`, unless the `XH_HOIST_REACT_PATH` environment variable
- *      names another (absolute) path, e.g. a git worktree.
- * @param {(string|string[])} [env.inlinePackages] - companion packages to run from a local checkout
- *      in place of the installed copy, as inlineHoist does for hoist-react - e.g.
- *      `@xh/hoist-chat-kit`. Each entry is `name`, for a checkout that is a sibling of the app's repo
- *      named for the package without its scope (`../../hoist-chat-kit`), or `name=/abs/path`. A
- *      comma-separated string is also accepted, as set by the `XH_INLINE_PACKAGES` environment
- *      variable. Every peerDependency of an inline package, plus `@xh/hoist` and React, resolves to
- *      a single copy shared with the app - the inline checkout where there is one. Its other
- *      dependencies resolve from its own checkout. Dev-mode only - ignored with a warning when
- *      prodBuild is true.
  * @param {boolean} [env.reactProdMode=false] - true to use the production build of React
  *      when running the dev server.
- * @param {Object} [env.resolveAliases] - object mapping for custom module resolution.
- *      When inlineHoist=true, a mapping between @xh/hoist and the local path will be added.
+ * @param {Object} [env.resolveAliases] - object mapping for custom module resolution. Each local
+ *      checkout, and each package it shares with the app, gets an alias that replaces any app
+ *      alias for the same name.
+ * @param {string[]} [env.inlineSingletons] - more packages to share as one copy with local
+ *      checkouts, beyond React, ag-Grid (enterprise included) and the checkouts' peers. Shared only
+ *      when the app installs them. Use for a library whose state must be global, such as a license.
  * @param {string} [env.baseUrl] - root path prepended to all relative URLs called via FetchService. Defaults to
  *      `/api/`, a root path that will cause the request to be proxied to the Grails backend at `devHost:devGrailsPort`.
  * @param {string[]} [env.extraIncludePaths] - additional paths to transpile via settings shared with app-level and
- *      @xh/hoist code. Intended for custom packages. Accepted as `babelIncludePaths` for back-compat with v15 and
- *      earlier configs - that alias is deprecated and warns, as nothing here runs Babel any longer.
+ *      @xh/hoist code. Intended for custom packages. Replaces `babelIncludePaths`, which is rejected if passed.
  * @param {string[]} [env.extraExcludePaths] - paths to exclude from transpiling. An example use would be a local
- *      package with a nested node_modules folder. Accepted as `babelExcludePaths` for back-compat, as above.
+ *      package with a nested node_modules folder. Replaces `babelExcludePaths`, which is rejected if passed.
  * @param {Object[]} [env.extraModuleRules] - additional Rspack module rules, added ahead of the built-in rules so
  *      they can claim app-specific file types. Any loaders referenced should be declared as devDependencies of the
  *      app itself - under isolated node_modules layouts (e.g. pnpm), loaders not declared by the app will fail to
@@ -158,7 +151,8 @@ const hoistReactPkg = resolveAppPackage('@xh/hoist', basePath),
  *      errors by default. Accepts webpack-dev-server's `{errors, runtimeErrors}` shape, mapped onto Rsbuild's
  *      `{errors, runtime}` (there is no Rsbuild equivalent of `warnings`). Dev-mode only.
  * @param {string} [env.devHost=localhost] - hostname for both local Grails and dev servers. Override for
- *      testing on alternate workstations or devices. Will be automatically set to lowercase. Dev-mode only.
+ *      testing on alternate workstations or devices. `0.0.0.0` serves on every network interface and
+ *      proxies to Grails on localhost. Will be automatically set to lowercase. Dev-mode only.
  * @param {number} [env.devGrailsPort] - port of local Grails server. Dev-mode only.
  * @param {number} [env.devWebpackPort] - port on which to start the dev server. (Historic name retained.) Dev-mode only.
  * @param {string} [env.devServerOpenPage] - path to auto-open when the dev server starts. Also where the dev
@@ -194,9 +188,6 @@ async function configureRsbuild(env) {
     rejectUnsupported(env);
 
     const prodBuild = parseFlag(env.prodBuild, false) === true,
-        inlineHoist = !prodBuild && parseFlag(env.inlineHoist, false) === true,
-        // Not parsed for prod builds, where a stray value must not fail the build.
-        inlinePackageSpecs = prodBuild ? [] : parseInlinePackages(env.inlinePackages),
         reactProdMode = prodBuild || parseFlag(env.reactProdMode, false) === true,
         resolveAliases = Object.assign({}, env.resolveAliases),
         buildCache = _.isPlainObject(env.buildCache)
@@ -210,16 +201,16 @@ async function configureRsbuild(env) {
         devFastRefresh = devHmr && parseFlag(env.devFastRefresh, true) === true,
         devLazyCompilation = parseFlag(env.devLazyCompilation, true) === true,
         devHost = env.devHost ? env.devHost.toLowerCase() : 'localhost',
+        // A wildcard is an address to listen on, not one to connect to.
+        devGrailsHost = ['0.0.0.0', '::'].includes(devHost) ? 'localhost' : devHost,
         devHttps = prodBuild ? null : _.isPlainObject(env.devHttps) ? env.devHttps : !!env.devHttps,
-        devGrailsPort = env.devGrailsPort || 8080,
-        devWebpackPort = env.devWebpackPort || 3000,
+        // Numbers, as an environment variable sets a string. Rsbuild reports a port set as a
+        // string as "in use", because it compares it with the number it parsed.
+        devGrailsPort = Number(env.devGrailsPort) || 8080,
+        devWebpackPort = Number(env.devWebpackPort) || 3000,
         devServerOptions = env.devServerOptions || {},
-        extraIncludePaths = (env.extraIncludePaths || env.babelIncludePaths || []).map(
-            safeRealpath
-        ),
-        extraExcludePaths = (env.extraExcludePaths || env.babelExcludePaths || []).map(
-            safeRealpath
-        ),
+        extraIncludePaths = (env.extraIncludePaths || []).map(safeRealpath),
+        extraExcludePaths = (env.extraExcludePaths || []).map(safeRealpath),
         extraModuleRules = env.extraModuleRules || [],
         contextRoot = env.contextRoot || '/',
         copyPublicAssets = parseFlag(env.copyPublicAssets, true),
@@ -236,30 +227,27 @@ async function configureRsbuild(env) {
         sourceMaps = parseFlag(env.sourceMaps, true),
         buildDate = new Date();
 
-    for (const [oldName, newName] of [
-        ['babelIncludePaths', 'extraIncludePaths'],
-        ['babelExcludePaths', 'extraExcludePaths']
-    ]) {
-        if (env[oldName] && !env[newName]) {
-            logMsg(`⚠️  "${oldName}" is deprecated - rename it to "${newName}".`);
-        }
-    }
+    // Local checkouts from xh-checkouts.local.json. Not read for prod builds, which always use the
+    // installed packages. Throws here, before any output, for a bad file or checkout.
+    const checkouts = prodBuild ? null : resolveCheckouts({start: basePath}),
+        inlineHoist = !!checkouts?.hoist;
+
     checkHoistReactVersion(hoistReactPkg, inlineHoist);
     checkRspackVersion(rspack.rspackVersion);
 
-    // Resolve Hoist as either a local checkout (inline) or a downloaded package. Inline mode throws
-    // here, before any output, when the checkout is missing. Symlinks are resolved (a no-op for
-    // flat layouts) so the path matches the real module paths Rspack produces via its default
-    // resolve.symlinks behavior - required for the transpile include below to match under
-    // symlinking package managers (e.g. pnpm).
-    const hoistPath = resolveHoistPath(basePath, inlineHoist);
+    // Resolve Hoist as either a local checkout (inline) or a downloaded package. Symlinks are
+    // resolved (a no-op for flat layouts) so the path matches the real module paths Rspack
+    // produces via its default resolve.symlinks behavior - required for the transpile include
+    // below to match under symlinking package managers (e.g. pnpm).
+    const hoistPath = inlineHoist ? checkouts.hoist.path : resolveHoistPath(basePath);
 
     // Plan inline packages - throws here, as above, when a checkout or a required peer is missing.
     const inlinePlan = planInlinePackages({
             appRoot: basePath,
-            specs: inlinePackageSpecs,
+            specs: (checkouts?.packages ?? []).map(it => ({name: it.id, path: it.path})),
             hoistPath,
-            inlineHoist
+            inlineHoist,
+            extraSingletons: env.inlineSingletons
         }),
         inlinePackages = inlinePlan.packages;
 
@@ -273,11 +261,9 @@ async function configureRsbuild(env) {
     logSep();
     if (prodBuild) logMsg('🚀  Production build enabled');
     if (!prodBuild) logMsg('💻  Development mode enabled');
-    if (inlineHoist) logMsg('🏗️   Inline Hoist enabled');
-    if (inlinePackages.length) logMsg('📦  Inline packages enabled');
-    if (prodBuild && !_.isEmpty(env.inlinePackages)) {
-        logMsg(`⚠️  Inline packages ignored for production builds (${INLINE_PACKAGES_VAR}).`);
-    }
+    if (checkouts?.file) logMsg(`📍  Local checkouts from ${checkouts.file}`);
+    if (checkouts?.off)
+        logMsg(`📍  Local checkouts off (XH_CHECKOUTS): ignoring ${CHECKOUTS_FILE}`);
     if (reactProdMode) logMsg('⚛️   React Production mode enabled');
     if (buildCache) logMsg('💾  Persistent build cache enabled');
     if (prodBuild && precompressAssets) logMsg('🗜️   Asset pre-compression enabled');
@@ -303,7 +289,7 @@ async function configureRsbuild(env) {
     targetBrowsers.forEach(it => logMsg(`  > ${it}`));
     if (inlinePlan.shared.length) {
         logSep();
-        logMsg('🔗  Shared inline, one copy each:');
+        logMsg('🔗  Shared with local checkouts, one copy each:');
         inlinePlan.shared.forEach(({name, dir}) => logMsg(`  > ${name} from ${dir}`));
         inlinePlan.warnings.forEach(it => logMsg(`⚠️  ${it}`));
         replacedAppAliases(env.resolveAliases, inlinePlan.shared).forEach(key =>
@@ -359,7 +345,7 @@ async function configureRsbuild(env) {
 
     // Parse CHANGELOG.md to JSON (or write an empty fallback), then install a resolver alias to
     // the synthetic import path used by XH.changelogService.
-    resolveAliases['@xh/app-changelog.json'] = await writeChangelogJson(
+    resolveAliases['@xh/app-changelog.json'] = writeChangelogJson(
         basePath,
         parseChangelog,
         appVersion
@@ -445,7 +431,9 @@ async function configureRsbuild(env) {
             pluginSass(),
 
             // Self-signed cert for `devHttps: true`, mirroring webpack-dev-server's built-in behavior.
-            ...(devHttps === true ? [require('@rsbuild/plugin-basic-ssl').pluginBasicSsl()] : [])
+            ...(devHttps === true ? [require('@rsbuild/plugin-basic-ssl').pluginBasicSsl()] : []),
+
+            pluginDevPortCheck()
         ],
 
         source: {
@@ -524,7 +512,8 @@ async function configureRsbuild(env) {
                 jsAsync: '',
                 css: '',
                 cssAsync: '',
-                html: '',
+                // './' not '', which Rsbuild prints in dev server URLs as `/./appName`.
+                html: './',
                 favicon: '',
                 image: 'static/media',
                 svg: 'static/media',
@@ -685,7 +674,7 @@ async function configureRsbuild(env) {
                           ? [
                                 {
                                     pathFilter: pathPrefixFilter(baseUrl.slice(0, -1)),
-                                    target: `http://${devHost}:${devGrailsPort}`,
+                                    target: `http://${devGrailsHost}:${devGrailsPort}`,
                                     pathRewrite: {[`^${baseUrl.slice(0, -1)}`]: ''},
                                     changeOrigin: true,
                                     secure: false,
@@ -864,11 +853,13 @@ const compressionPlugins = precompressAssets => {
     ];
 };
 
-// v15 (webpack / Babel / Terser) options with no direct equivalent here. Rejected loudly rather
+// v15 (webpack / Babel / Terser) options that were renamed or dropped. Rejected loudly rather
 // than ignored, so a config ported from a `webpack.config.js` does not silently lose settings it
 // relied upon.
 function rejectUnsupported(env) {
     const rejected = {
+        babelIncludePaths: 'use `extraIncludePaths`',
+        babelExcludePaths: 'use `extraExcludePaths`',
         babelPresetEnvOptions: 'use `swcOptions` to adjust SWC / preset-env behavior',
         terserOptions:
             'use `minifyOptions` (same `compress` / `mangle` / `format` shape) for the SWC minimizer',
@@ -886,13 +877,43 @@ function rejectUnsupported(env) {
 }
 
 /**
+ * Fail a dev server start on a busy port with a clear message. Rsbuild checks the port too, but
+ * with `strictPort` it still probes the next port, and with both busy it reports that it "failed to
+ * find an available port after 2 attempts". This check runs first, with the same probe.
+ */
+function pluginDevPortCheck() {
+    return {
+        name: 'xh:dev-port-check',
+        setup(api) {
+            api.modifyRsbuildConfig(async config => {
+                const {host, port} = config.server ?? {};
+                if (api.context.action !== 'dev' || !port) return;
+                const free = await new Promise(resolve => {
+                    const server = require('net').createServer();
+                    server.unref();
+                    // Any other error, such as a bad host, is left for Rsbuild to report.
+                    server.once('error', e => resolve(e.code !== 'EADDRINUSE'));
+                    server.listen({port, host}, () => server.close(() => resolve(true)));
+                });
+                // A string, as for other config errors, so Rsbuild logs no stack trace.
+                if (!free) {
+                    throw (
+                        `Port ${port} is in use, so the dev server cannot start. Stop the ` +
+                        `process that holds it, or set devWebpackPort or XH_DEV_PORT to a free port.`
+                    );
+                }
+            });
+        }
+    };
+}
+
+/**
  * Read the standard `XH_*` environment variables into env options, for CLI-driven overrides
  * (Rsbuild's CLI has no `--env key=value` flag, and we deliberately do not emulate one - the name is
  * taken by Rsbuild's own dotenv toggle). Spread the result into the config passed to
  * `configureRsbuild()` after the app's own defaults, e.g.:
  *
  *      XH_PROD_BUILD=true XH_APP_VERSION=1.2.3 rsbuild build
- *      XH_INLINE_HOIST=true rsbuild dev
  *
  * The same variables can live in dotenv files, which Rsbuild's CLI loads into `process.env` before
  * it evaluates the config file: `.env`, `.env.local`, `.env.<mode>` and `.env.<mode>.local` in the
@@ -909,8 +930,6 @@ function readCliEnv(processEnv = process.env) {
         XH_APP_VERSION: 'appVersion',
         XH_APP_BUILD: 'appBuild',
         XH_PROD_BUILD: 'prodBuild',
-        XH_INLINE_HOIST: 'inlineHoist',
-        [INLINE_PACKAGES_VAR]: 'inlinePackages',
         XH_REACT_PROD_MODE: 'reactProdMode',
         XH_BUILD_CACHE: 'buildCache',
         XH_MINIFY: 'minify',

@@ -33,12 +33,9 @@ const {
     xhDefines
 } = require('./lib/hoistCompile');
 
-const {
-    INLINE_PACKAGES_VAR,
-    parseInlinePackages,
-    planInlinePackages,
-    replacedAppAliases
-} = require('./lib/inlinePackages');
+const {planInlinePackages, replacedAppAliases} = require('./lib/inlinePackages');
+
+const {resolveCheckouts} = require('@xh/hoist-cli/lib/checkouts');
 
 // Build options a test run cannot honor - warned, then ignored. Every other build option is
 // accepted silently, so an app can pass one `env` object to both configs.
@@ -72,11 +69,14 @@ const HOIST_IMPORT = /^@xh\/hoist(?=\/|$)/;
  * `mergeConfig()`.
  *
  * Wrap the result with `mergeConfig()` to add settings. Note that `mergeConfig()` concatenates
- * arrays, so `include` and `setupFiles` are options here. Requires hoist-react >= 92. Run tests
- * against a local hoist-react checkout with `XH_INLINE_HOIST=true vitest`.
+ * arrays, so `include` and `setupFiles` are options here. Requires hoist-react >= 92.
  *
- * Takes the same `env` object as `configureRsbuild()`. App identity, `baseUrl`, `inlineHoist`,
- * `inlinePackages`, `extraIncludePaths`, `extraExcludePaths`, `resolveAliases` and `swcOptions`
+ * Tests run against the local checkouts in `xh-checkouts.local.json`, as the dev server does -
+ * see the README section "Local checkouts". A checkout's own specs are not collected: `include`
+ * globs match under the root only.
+ *
+ * Takes the same `env` object as `configureRsbuild()`. App identity, `baseUrl`,
+ * `extraIncludePaths`, `extraExcludePaths`, `resolveAliases`, `inlineSingletons` and `swcOptions`
  * apply as in the build. Other build options are ignored - `extraModuleRules` with a warning.
  *
  * @param {Object} env - config passed in from the app's Vitest config.
@@ -86,17 +86,12 @@ const HOIST_IMPORT = /^@xh\/hoist(?=\/|$)/;
  * @param {string} [env.appBuild] - as for configureRsbuild(). Defaults to 'UNKNOWN'.
  * @param {string} [env.baseUrl] - as for configureRsbuild(). Defaults to '/api/', where the fake
  *      hoist-core in `@xh/hoist/test-support` serves.
- * @param {boolean} [env.inlineHoist=false] - true to test against a local hoist-react checkout, as
- *      for configureRsbuild() - a sibling at `../../hoist-react`, or the path in the
- *      `XH_HOIST_REACT_PATH` environment variable. Also on when `XH_INLINE_HOIST` is 'true'.
- * @param {(string|string[])} [env.inlinePackages] - companion packages to test from a local
- *      checkout, as for configureRsbuild(). Read from the `XH_INLINE_PACKAGES` environment
- *      variable when not passed. The checkout's own specs are not collected - `include` globs
- *      match under the root only.
  * @param {string[]} [env.extraIncludePaths] - custom packages to compile, as in the build.
  * @param {string[]} [env.extraExcludePaths] - paths not to compile, as in the build.
  * @param {Object} [env.resolveAliases] - module aliases, as in the build. A key ending in `$`
  *      matches that exact import only, and a value starting with `.` is relative to the root.
+ * @param {string[]} [env.inlineSingletons] - more packages to share with local checkouts, as in
+ *      the build.
  * @param {Object|Function} [env.swcOptions] - SWC overrides, as in the build - an object to
  *      deep-merge, or a function receiving the options. Any `env` (preset-env) key is dropped, as
  *      SWC rejects it alongside `jsc.target`.
@@ -123,26 +118,25 @@ function configureVitest(env = {}) {
 function createConfig(env) {
     const identity = resolveAppIdentity(env),
         selfHost = parseFlag(env.selfHost, false) === true,
-        inlineHoist =
-            !selfHost &&
-            (parseFlag(env.inlineHoist, false) === true || process.env.XH_INLINE_HOIST === 'true'),
         root = safeRealpath(path.resolve(env.root ?? process.cwd())),
-        hoistPath = selfHost ? root : resolveHoistPath(root, inlineHoist),
+        // Local checkouts from xh-checkouts.local.json, as for the build. hoist-react's own suite
+        // has none.
+        checkouts = selfHost ? null : resolveCheckouts({start: root}),
+        inlineHoist = !!checkouts?.hoist,
+        hoistPath = selfHost ? root : inlineHoist ? checkouts.hoist.path : resolveHoistPath(root),
         toRealPath = p => safeRealpath(path.resolve(root, p)),
-        extraIncludePaths = (env.extraIncludePaths || env.babelIncludePaths || []).map(toRealPath),
-        extraExcludePaths = (env.extraExcludePaths || env.babelExcludePaths || []).map(toRealPath),
+        extraIncludePaths = (env.extraIncludePaths || []).map(toRealPath),
+        extraExcludePaths = (env.extraExcludePaths || []).map(toRealPath),
         include = env.include ?? ['src/**/*.spec.{ts,tsx}'],
         setupFiles = _.castArray(env.setupFiles ?? []),
         timeZone = env.timeZone === undefined ? 'America/New_York' : env.timeZone,
         hoistSetup = path.join(hoistPath, 'test-support/setup.ts'),
         inlinePlan = planInlinePackages({
             appRoot: root,
-            specs: selfHost
-                ? []
-                : parseInlinePackages(env.inlinePackages ?? process.env[INLINE_PACKAGES_VAR]),
+            specs: (checkouts?.packages ?? []).map(it => ({name: it.id, path: it.path})),
             hoistPath,
             inlineHoist,
-            extraSingletons: INLINE_TEST_SINGLETONS
+            extraSingletons: [...INLINE_TEST_SINGLETONS, ...(env.inlineSingletons ?? [])]
         }),
         inlinePackages = inlinePlan.packages,
         anyInline = inlineHoist || inlinePackages.length > 0;
@@ -155,15 +149,20 @@ function createConfig(env) {
     if (!selfHost && !inlineHoist) checkVitestMajor(root, hoistPath);
     warnIgnoredOptions(env);
     inlinePlan.warnings.forEach(warn);
+    // As the build banner does, say when tests run against local checkouts, and which.
+    if (checkouts?.file) {
+        const ids = [checkouts.hoist, ...checkouts.packages].filter(Boolean).map(it => it.id);
+        console.log(
+            `📍  Local checkouts from ${checkouts.file}: ${ids.join(', ') || 'no npm packages'}`
+        );
+    }
 
     // As in the build, the shared copies win over an app alias for the same package.
     const replacedAliases = replacedAppAliases(env.resolveAliases, inlinePlan.shared);
     replacedAliases.forEach(key => warn(`App alias "${key}" replaced by an inline shared copy.`));
 
-    // Set in the main process, so test workers inherit them. Nothing reads the preset version yet -
-    // it is there for `@xh/hoist/test-support` to check against a minimum of its own.
+    // Set in the main process, so test workers inherit it.
     if (timeZone != null) process.env.TZ = timeZone;
-    process.env.XH_VITEST_PRESET_VERSION = devUtilsPkg.version;
 
     // Inline mode: dedupe the shared packages the app has its own copy of - singletons and the
     // peers of inline packages. Hoist and the checkouts are aliased below. See
@@ -172,14 +171,15 @@ function createConfig(env) {
         .filter(it => it.source === 'app' && it.name !== '@xh/hoist')
         .map(it => it.name);
 
-    // Aliases for the inline packages and for a peer taken from Hoist's own copy, which the app
-    // does not install - `dedupe` resolves from the root only.
+    // Aliases for the inline packages. A shared package taken from Hoist's own copy, which the app
+    // does not install, goes to the xh-shared-copies plugin instead - `dedupe` resolves from the
+    // root only.
     const inlineAliases = inlinePlan.shared
-        .filter(it => it.name !== '@xh/hoist' && it.source !== 'app')
-        .map(it => ({find: it.name, replacement: it.dir}));
+            .filter(it => it.name !== '@xh/hoist' && it.source === 'inline')
+            .map(it => ({find: it.name, replacement: it.dir})),
+        hoistCopies = inlinePlan.shared.filter(it => it.source === 'hoist');
 
-    // Pass the Node hook its settings through a private variable. Reusing XH_INLINE_HOIST would
-    // leave inline mode on for the rest of a watch session.
+    // Pass the Node hook its settings through a private variable.
     if (anyInline) {
         process.env.XH_VITEST_INLINE_HOIST_CFG = JSON.stringify({
             fromDirs: [
@@ -188,9 +188,7 @@ function createConfig(env) {
             ],
             singletons: [
                 ...inlineSingletons.map(name => ({name, from: root})),
-                ...inlinePlan.shared
-                    .filter(it => it.source === 'hoist')
-                    .map(it => ({name: it.name, from: nodeModulesParent(it.dir)}))
+                ...hoistCopies.map(it => ({name: it.name, from: nodeModulesParent(it.dir)}))
             ]
         });
     } else {
@@ -214,6 +212,7 @@ function createConfig(env) {
                 ],
                 swcOptions: env.swcOptions || {}
             }),
+            xhSharedCopiesPlugin(hoistCopies),
             xhAppChangelogPlugin(),
             xhSkipStylesPlugin(),
             xhMarkdownPlugin(),
@@ -356,6 +355,30 @@ function xhSwcPlugin({includePaths, excludePaths, swcOptions}) {
             }
             const out = await rspack.experiments.swc.transform(code, optionsFor(file));
             return {code: out.code, map: out.map ? JSON.parse(out.map) : null};
+        }
+    };
+}
+
+/**
+ * Inline mode: resolve each shared package taken from Hoist's own copy by its name, as if that copy
+ * imported it. Vite then reads the package's `exports` and loads the build Node loads. An alias to
+ * the package's directory would be a path import, which skips `exports`. For a package that ships
+ * both formats, such as CodeMirror's, Vite took the CommonJS `main` while Node loaded the ESM build
+ * for the dependencies Vitest externalizes - two instances.
+ */
+function xhSharedCopiesPlugin(copies) {
+    const targets = copies.map(({name, dir}) => ({
+        re: new RegExp(`^${_.escapeRegExp(name)}(?:/|$)`),
+        importer: path.join(dir, 'package.json')
+    }));
+    return {
+        name: 'xh-shared-copies',
+        enforce: 'pre',
+        resolveId(source, importer, options) {
+            const target = targets.find(it => it.re.test(source));
+            return target
+                ? this.resolve(source, target.importer, {...options, skipSelf: true})
+                : null;
         }
     };
 }

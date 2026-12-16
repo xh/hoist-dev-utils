@@ -2,11 +2,8 @@
 // Diff this package's package.json dependency *specs* and emit CHANGELOG-ready lines.
 //
 // Why specs, not resolved versions: the CHANGELOG answers one question for an app dev taking a new
-// @xh/hoist-dev-utils release — "what does this release change for me?" The answer is exactly the
-// set of semver specs we newly allow or require. A `pnpm update` that bumps a dep *within* an
-// unchanged range (say a `5.x` dep going 5.6 → 5.7) is NOT something this release delivers — an app
-// could resolve that on its own with its own lockfile refresh. So that drift must NOT appear in the
-// CHANGELOG. Only a change to a spec in package.json does. That is what this script compares.
+// @xh/hoist-dev-utils release - "what does this release change for me?" The answer is the set of
+// semver specs we newly allow or require, not what our own lockfile happens to resolve.
 //
 // "Before" defaults to the committed package.json (`git show HEAD:package.json`), which is the
 // pre-refresh baseline as long as the refresh hasn't been committed yet. "After" is the working

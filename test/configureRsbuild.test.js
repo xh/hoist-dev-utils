@@ -56,6 +56,17 @@ async function configure(env = {}) {
 // Specs
 //------------------------
 describe('configureRsbuild', () => {
+    it('rejects a renamed option with a pointer to its replacement', async () => {
+        await assert.rejects(
+            () => configure({babelIncludePaths: ['lib']}),
+            /"babelIncludePaths" is not supported .* use `extraIncludePaths`/
+        );
+        await assert.rejects(
+            () => configure({babelExcludePaths: ['lib']}),
+            /"babelExcludePaths" is not supported .* use `extraExcludePaths`/
+        );
+    });
+
     describe('devLazyCompilation', () => {
         it('leaves lazy compilation to the Rsbuild default when unset', async () => {
             const {dev} = await configure();
@@ -71,6 +82,41 @@ describe('configureRsbuild', () => {
             assert.deepEqual(readCliEnv({XH_DEV_LAZY_COMPILATION: 'false'}), {
                 devLazyCompilation: false
             });
+        });
+    });
+
+    describe('dev server port', () => {
+        it('defaults to 3000', async () => {
+            assert.equal((await configure()).server.port, 3000);
+        });
+
+        it('is a number when XH_DEV_PORT sets it as a string', async () => {
+            const {server} = await configure(readCliEnv({XH_DEV_PORT: '3012'}));
+            assert.equal(server.port, 3012);
+        });
+    });
+
+    describe('dev server host', () => {
+        const hostAndTarget = async env => {
+            const {server} = await configure(env);
+            return [server.host, server.proxy[0].target];
+        };
+
+        it('is also the host of the Grails proxy target', async () => {
+            assert.deepEqual(await hostAndTarget({}), ['localhost', 'http://localhost:8080']);
+            assert.deepEqual(await hostAndTarget({devHost: '10.0.1.42'}), [
+                '10.0.1.42',
+                'http://10.0.1.42:8080'
+            ]);
+        });
+
+        it('proxies to localhost when the host is a wildcard', async () => {
+            for (const devHost of ['0.0.0.0', '::']) {
+                assert.deepEqual(await hostAndTarget({devHost}), [
+                    devHost,
+                    'http://localhost:8080'
+                ]);
+            }
         });
     });
 
@@ -93,6 +139,43 @@ describe('configureRsbuild', () => {
             assert.equal(target('/app.deadbeef.hot-update.js'), undefined);
             assert.equal(target('/admin.deadbeef.hot-update.json'), undefined);
             assert.equal(target('/apple'), undefined);
+        });
+    });
+
+    describe('local checkouts', () => {
+        const file = path.join(tmpRoot, 'xh-checkouts.local.json'),
+            checkout = path.join(tmpRoot, 'hoist-react');
+        write(
+            path.join(checkout, 'package.json'),
+            JSON.stringify({name: '@xh/hoist', version: '93.0.0-SNAPSHOT'})
+        );
+        after(() => fs.rmSync(file, {force: true}));
+
+        it('builds Hoist from the checkout that xh-checkouts.local.json lists', async () => {
+            write(file, JSON.stringify({'@xh/hoist': './hoist-react'}));
+            const {resolve} = await configure();
+            assert.equal(resolve.alias['@xh/hoist'], checkout);
+        });
+
+        it('shares ag-grid-enterprise and the inlineSingletons the app installs', async () => {
+            write(file, JSON.stringify({'@xh/hoist': './hoist-react'}));
+            ['ag-grid-enterprise', 'extra-lib'].forEach(name =>
+                write(
+                    path.join(appRoot, 'node_modules', name, 'package.json'),
+                    JSON.stringify({name, version: '1.0.0'})
+                )
+            );
+            const nm = path.join(appRoot, 'node_modules'),
+                {resolve} = await configure({inlineSingletons: ['extra-lib', 'missing-lib']});
+            assert.equal(resolve.alias['ag-grid-enterprise'], path.join(nm, 'ag-grid-enterprise'));
+            assert.equal(resolve.alias['extra-lib'], path.join(nm, 'extra-lib'));
+            assert.equal(resolve.alias['missing-lib'], undefined);
+        });
+
+        it('ignores the file for a production build', async () => {
+            write(file, '{oops');
+            await assert.doesNotReject(() => configure({prodBuild: true}));
+            await assert.rejects(() => configure(), /is not valid JSON/);
         });
     });
 });

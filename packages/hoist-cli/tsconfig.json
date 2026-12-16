@@ -1,0 +1,20 @@
+{
+    // Compiles the TypeScript bins under src/ to dist/ for publishing. Node runs src/ directly in a
+    // local checkout, so the sources use erasable syntax only and import each other by their .mts
+    // names. The rest of the package is plain JS and is not compiled.
+    "compilerOptions": {
+        "rootDir": "src",
+        "outDir": "dist",
+        "target": "es2023",
+        "module": "nodenext",
+        "moduleResolution": "nodenext",
+        "types": ["node"],
+        "strict": true,
+        "erasableSyntaxOnly": true,
+        "verbatimModuleSyntax": true,
+        "rewriteRelativeImportExtensions": true,
+        "noUnusedLocals": true,
+        "skipLibCheck": true
+    },
+    "include": ["src"]
+}

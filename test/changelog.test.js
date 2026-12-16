@@ -647,7 +647,7 @@ describe('xh-changelog add', () => {
 });
 
 describe('xh-changelog check', () => {
-    const {cli, logs, at, write} = tempRepo(WITH_CONFIG);
+    const {cli, logs, write} = tempRepo(WITH_CONFIG);
 
     it('fails on a fragment that holds only a comment', () => {
         write('changelog.d/feature-thing.md', '<!--\n  Entries go here.\n-->\n');
@@ -809,43 +809,45 @@ describe('app changelog JSON', () => {
     });
     afterEach(() => fs.rmSync(root, {recursive: true, force: true}));
 
-    const build = async () =>
+    const build = () =>
         JSON.parse(
             fs.readFileSync(
-                await writeChangelogJson(path.join(root, 'client-app'), true, '2.0.0-SNAPSHOT'),
+                writeChangelogJson(path.join(root, 'client-app'), true, '2.0.0-SNAPSHOT'),
                 'utf8'
             )
         );
 
-    it('shows unreleased fragments under the unreleased heading', async () => {
+    it('shows unreleased fragments under the unreleased heading', () => {
         fs.writeFileSync(
             path.join(root, 'changelog.d/a.md'),
             '### 🎁 New Features\n\n* Added a wrapped\n  entry.\n'
         );
-        const [top, next] = (await build()).versions;
+        const [top, next] = build().versions;
         assert.equal(top.version, '2.0.0-SNAPSHOT');
-        assert.deepEqual(top.parsed['🎁 New Features'], ['Added a wrapped entry.']);
+        assert.deepEqual(top.sections, [
+            {title: '🎁 New Features', items: ['Added a wrapped\nentry.']}
+        ]);
         assert.equal(next.version, '1.1.0');
     });
 
-    it('leaves an empty unreleased heading when there are no fragments', async () => {
-        const [top] = (await build()).versions;
+    it('leaves an empty unreleased heading when there are no fragments', () => {
+        const [top] = build().versions;
         assert.equal(top.version, '2.0.0-SNAPSHOT');
         assert.deepEqual(top.sections, []);
     });
 
     // Runs a build with console output captured, and returns the JSON and the log lines.
-    const buildLogged = async (t, version) => {
+    const buildLogged = (t, version) => {
         const lines = [];
         t.mock.method(console, 'log', (...args) => lines.push(args.join(' ')));
-        const file = await writeChangelogJson(path.join(root, 'client-app'), true, version);
+        const file = writeChangelogJson(path.join(root, 'client-app'), true, version);
         return {json: JSON.parse(fs.readFileSync(file, 'utf8')), log: lines.join('\n')};
     };
 
-    it('still builds the released notes when the fragments cannot be read', async t => {
+    it('still builds the released notes when the fragments cannot be read', t => {
         fs.writeFileSync(path.join(root, 'changelog.d/config.json'), '{not json');
         fs.writeFileSync(path.join(root, 'changelog.d/a.md'), '### 🎁 New Features\n\n* A.\n');
-        const {json, log} = await buildLogged(t, '2.0.0-SNAPSHOT');
+        const {json, log} = buildLogged(t, '2.0.0-SNAPSHOT');
         assert.deepEqual(
             json.versions.map(v => v.version),
             ['2.0.0-SNAPSHOT', '1.1.0', '1.0.0']
@@ -854,12 +856,12 @@ describe('app changelog JSON', () => {
         assert.doesNotMatch(log, /exception parsing CHANGELOG\.md/);
     });
 
-    it('warns when a release build still finds fragments', async t => {
+    it('warns when a release build still finds fragments', t => {
         fs.writeFileSync(path.join(root, 'changelog.d/a.md'), '### 🎁 New Features\n\n* A.\n');
-        const release = await buildLogged(t, '1.2.0');
+        const release = buildLogged(t, '1.2.0');
         assert.match(release.log, /WARNING - this is a build of release 1\.2\.0/);
 
-        const snapshot = await buildLogged(t, '2.0.0-SNAPSHOT');
+        const snapshot = buildLogged(t, '2.0.0-SNAPSHOT');
         assert.doesNotMatch(snapshot.log, /WARNING - this is a build of release/);
     });
 });

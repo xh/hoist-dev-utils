@@ -58,33 +58,20 @@ declare namespace configureRsbuild {
          * which the dev server proxies to the Grails backend at `devHost:devGrailsPort`.
          */
         baseUrl?: string;
-        /**
-         * True to use a local hoist-react checkout in place of the installed package - a sibling
-         * at `../../hoist-react`, or the absolute path in the `XH_HOIST_REACT_PATH` environment
-         * variable. Dev-mode only for the build.
-         */
-        inlineHoist?: boolean;
-        /**
-         * Companion packages to run from a local checkout, as inlineHoist does for hoist-react -
-         * each `name` (a sibling checkout at `../../<name without scope>`) or `name=/abs/path`. A
-         * comma-separated string is also accepted. Set by the `XH_INLINE_PACKAGES` environment
-         * variable. Peers of an inline package, `@xh/hoist` and React resolve to one copy shared
-         * with the app. Dev-mode only for the build.
-         */
-        inlinePackages?: string | string[];
         /** Additional paths to transpile with the settings used for app and hoist-react code. */
         extraIncludePaths?: string[];
         /** Paths to exclude from transpiling, e.g. a local package's nested node_modules. */
         extraExcludePaths?: string[];
-        /** @deprecated renamed to `extraIncludePaths`. */
-        babelIncludePaths?: string[];
-        /** @deprecated renamed to `extraExcludePaths`. */
-        babelExcludePaths?: string[];
         /**
-         * Module aliases. When inlineHoist=true, an alias from `@xh/hoist` to the checkout is
-         * added.
+         * Module aliases. Each local checkout, and each package it shares with the app, gets an
+         * alias that replaces any app alias for the same name.
          */
         resolveAliases?: Record<string, string | string[] | false>;
+        /**
+         * More packages to share as one copy with local checkouts, beyond React, ag-Grid
+         * (enterprise included) and the checkouts' peers. Shared only when the app installs them.
+         */
+        inlineSingletons?: string[];
         /**
          * Overrides for SWC options, applied on top of the defaults - either an object to
          * deep-merge, or a function receiving the options to mutate or replace.
@@ -168,7 +155,10 @@ declare namespace configureRsbuild {
          * Default shows compilation errors only. Dev-mode only.
          */
         devClientOverlay?: boolean | {errors?: boolean; runtimeErrors?: boolean};
-        /** Hostname for both the local Grails and dev servers. Default 'localhost'. Dev-mode only. */
+        /**
+         * Hostname for both the local Grails and dev servers. Default 'localhost'. `0.0.0.0` serves
+         * on every network interface and proxies to Grails on localhost. Dev-mode only.
+         */
         devHost?: string;
         /** Port of the local Grails server. Default 8080. Dev-mode only. */
         devGrailsPort?: number | string;

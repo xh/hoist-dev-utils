@@ -1,6 +1,6 @@
 {
     "name": "@xh/hoist-dev-utils",
-    "version": "17.0.0-SNAPSHOT",
+    "version": "18.0.0-SNAPSHOT",
     "description": "Rsbuild (Rspack + SWC) build configuration and shared dev dependencies for Hoist React applications.",
     "repository": {
         "type": "git",
@@ -11,42 +11,50 @@
     "author": "Extremely Heavy Industries, Inc.",
     "license": "Apache-2.0",
     "bin": {
-        "xh-changelog": "bin/xh-changelog.js"
+        "xh-changelog": "bin/xh-changelog.js",
+        "xh-checkouts": "bin/xh-checkouts.js",
+        "xh-server": "bin/xh-server.mjs"
     },
     "files": [
         "bin/**/*",
-        "configureRsbuild.js",
+        "CHANGELOG.md",
+        "checkouts.d.ts",
+        "checkouts.js",
         "configureRsbuild.d.ts",
-        "configureVitest.js",
+        "configureRsbuild.js",
         "configureVitest.d.ts",
+        "configureVitest.js",
+        "docs/upgrade-notes/**/*",
         "lib/**/*",
         "static/**/*"
     ],
     "scripts": {
-        "test": "node --test \"test/**/*.test.js\"",
+        "build": "tsc -p packages/hoist-cli",
+        "typecheck": "tsc -p packages/hoist-cli --noEmit",
+        "test": "node --test \"test/**/*.test.{js,mts}\"",
         "changelog": "node bin/xh-changelog.js"
     },
     "engines": {
-        "node": ">=22.15.0"
+        "node": ">=22.18.0"
     },
     "dependencies": {
-        "@rsbuild/core": "2.3.6",
+        "@rsbuild/core": "2.3.10",
         "@rsbuild/plugin-basic-ssl": "~2.0.0",
         "@rsbuild/plugin-react": "~2.1.1",
-        "@rsbuild/plugin-sass": "~2.0.1",
+        "@rsbuild/plugin-sass": "~2.1.0",
         "@types/lodash": "^4.17.28",
-        "@types/react": "^19.3.3",
+        "@types/react": "^19.3.4",
         "@types/react-dom": "^19.3.0",
         "@xh/eslint-config": "^8.2.0",
+        "@xh/hoist-cli": "workspace:*",
         "lodash": "^4.18.1",
-        "remove-markdown": "~0.8.3",
-        "sass-embedded": "^1.108.2",
         "semver": "^7.8.6",
         "type-fest": "^6.0.3"
     },
     "devDependencies": {
-        "changelog-parser": "4.1.0",
-        "prettier": "^3.10.1"
+        "@types/node": "~22.20.8",
+        "prettier": "^3.10.3",
+        "typescript": "~7.0.2"
     },
-    "packageManager": "pnpm@12.23.0"
+    "packageManager": "pnpm@12.29.0"
 }
