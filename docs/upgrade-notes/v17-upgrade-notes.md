@@ -13,6 +13,7 @@ variables, and Gradle's `runHoistInline` flag.
 The most significant app-level impacts are:
 
 - **Node 22.18 or later (required)** - see Prerequisites.
+- **Rspack override (required if the app pins `@rspack/core`)** - see Step 1.
 - **Scripts (required)** - `start` installs the checkouts' dependencies, and the `*WithHoist`
   scripts go. See Step 2.
 - **Rsbuild config (required if it sets `inlineHoist` or `inlinePackages`)** - see Step 3.
@@ -29,9 +30,23 @@ Before starting, make sure:
 
 ### 1. Update `package.json`
 
-Set `@xh/hoist-dev-utils` to `^17.0.0` in `client-app/package.json`, then run `pnpm install`,
-`yarn install` or `npm install`. Dev-utils brings the new `xh-checkouts` and `xh-server` commands
-into `client-app/node_modules/.bin`.
+Set `@xh/hoist-dev-utils` to `^17.0.0` in `client-app/package.json`.
+
+If `client-app/pnpm-workspace.yaml` has an `@rspack/core` entry under `overrides`, delete it. If it
+is the only override, delete the `overrides` key too. Dev-utils v16 releases advised this pin to
+avoid Rspack minifier bugs. Dev-utils v17 needs a later Rspack that fixes them.
+
+Before:
+
+```yaml
+overrides:
+    '@rspack/core': 2.3.1
+```
+
+After: no `@rspack/core` override.
+
+Then run `pnpm install`, `yarn install` or `npm install`. Dev-utils brings the new `xh-checkouts`
+and `xh-server` commands into `client-app/node_modules/.bin`.
 
 ### 2. Update the Scripts
 
@@ -172,6 +187,7 @@ has an example.
 ## Verification Checklist
 
 - [ ] `pnpm install` / `yarn install` / `npm install` completes without errors.
+- [ ] `client-app/pnpm-workspace.yaml` has no `@rspack/core` override.
 - [ ] `pnpm start` runs the app against the installed packages, with no checkouts file.
 - [ ] With `xh-checkouts set hoist-react`, the Rsbuild banner shows `@xh/hoist INLINE from` the
       checkout.
