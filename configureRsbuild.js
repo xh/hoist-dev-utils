@@ -24,6 +24,7 @@ const {
     checkHoistReactVersion,
     checkRspackVersion,
     resolveIcons,
+    resolveScreenshots,
     writeChangelogJson,
     checkNoJsxFiles,
     discoverClientApps,
@@ -310,6 +311,7 @@ async function configureRsbuild(env) {
         favicon,
         copyPublicAssets
     );
+    const manifestScreenshots = resolveScreenshots(publicAssetsPath, copyPublicAssets);
 
     // Inline mode: alias each shared name to the one copy every importer gets - each checkout,
     // hoist-react's included, plus their peers and the libraries hoist-react must share with the
@@ -786,7 +788,8 @@ async function configureRsbuild(env) {
                                             appName,
                                             appVersion,
                                             preloadBackgroundColor,
-                                            icons: manifestIcons
+                                            icons: manifestIcons,
+                                            screenshots: manifestScreenshots
                                         },
                                         manifestConfig
                                     )

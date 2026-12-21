@@ -495,6 +495,15 @@ The following files will be automatically bundled in your app's `manifest.json` 
 + `favicon-192.png` (192px x 192px)
 + `favicon-512.png` (512px x 512px)
 + `apple-touch-icon.png` (180px x 180px)
++ `screenshot-wide.png` and `screenshot-narrow.png` - optional. Chrome shows them in its install
+  dialog, the wide one on desktop and the narrow one on mobile.
+
+Browsers will not install an app as a desktop or home-screen app without both `favicon-192.png`
+and `favicon-512.png`, and the build warns when either is missing.
+
+Each client app gets its own `manifest.json`, scoped to its path (such as `/app`) with a matching
+`id`. Client apps other than `app` add their name to the manifest `name`, such as "Toolbox Admin".
+Override any of these with `manifestConfig`.
 
 ### Generating favicons with the Toolbox Favicon Designer
 
