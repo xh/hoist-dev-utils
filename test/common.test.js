@@ -18,7 +18,9 @@ const {
     discoverClientApps,
     gitBranch,
     isVersionBelow,
-    pathPrefixFilter
+    manifestContent,
+    pathPrefixFilter,
+    resolveScreenshots
 } = require('../lib/common');
 
 describe('discoverClientApps', () => {
@@ -99,5 +101,68 @@ describe('pathPrefixFilter', () => {
         assert.ok(!filter('/apiDocs'));
         assert.ok(!filter('/apiDocs/index.html'));
         assert.ok(!filter('/app'));
+    });
+});
+
+describe('manifestContent', () => {
+    const app = {appName: 'Toolbox', appVersion: '1.0', preloadBackgroundColor: '#fff', icons: []};
+
+    it('scopes the manifest to the client app, including its bare path without a slash', () => {
+        const {start_url, scope} = manifestContent('app', app, {});
+        assert.equal(start_url, '/app/');
+        assert.equal(scope, '/app');
+    });
+
+    it('lets manifestConfig override the scope', () => {
+        assert.equal(manifestContent('app', app, {scope: '/'}).scope, '/');
+    });
+
+    it('gives each client app a stable id, and names non-default apps after the client app', () => {
+        assert.equal(manifestContent('app', app, {}).id, '/app/');
+        assert.equal(manifestContent('app', app, {}).name, 'Toolbox');
+        const admin = manifestContent('admin', app, {});
+        assert.equal(admin.name, 'Toolbox Admin');
+        assert.equal(admin.short_name, 'Toolbox');
+    });
+
+    it('includes screenshots only when there are some', () => {
+        assert.ok(!('screenshots' in manifestContent('app', app, {})));
+        const screenshots = [{src: '/public/screenshot-wide.png'}];
+        assert.deepEqual(
+            manifestContent('app', {...app, screenshots}, {}).screenshots,
+            screenshots
+        );
+    });
+});
+
+describe('resolveScreenshots', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'xh-screenshots-'));
+    after(() => fs.rmSync(dir, {recursive: true, force: true}));
+
+    // A PNG signature and IHDR header are all resolveScreenshots reads.
+    const writePng = (file, width, height) => {
+        const buf = Buffer.alloc(24);
+        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(buf);
+        buf.writeUInt32BE(13, 8);
+        buf.write('IHDR', 12, 'ascii');
+        buf.writeUInt32BE(width, 16);
+        buf.writeUInt32BE(height, 20);
+        fs.writeFileSync(path.join(dir, file), buf);
+    };
+
+    it('lists the screenshots found, with their sizes and form factors', () => {
+        writePng('screenshot-wide.png', 1280, 800);
+        assert.deepEqual(resolveScreenshots(dir, true), [
+            {
+                src: '/public/screenshot-wide.png',
+                sizes: '1280x800',
+                type: 'image/png',
+                form_factor: 'wide'
+            }
+        ]);
+    });
+
+    it('lists none when public assets are not copied', () => {
+        assert.deepEqual(resolveScreenshots(dir, false), []);
     });
 });
