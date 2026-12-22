@@ -5,6 +5,7 @@
  * Copyright © 2026 Extremely Heavy Industries Inc.
  */
 import {checkLan} from './lan.mts';
+import {RSBUILD_BASE, SLOTS} from './ports.mts';
 import {fail, ROLES, type Env, type Role} from './util.mts';
 
 export const COMMANDS = ['status', 'start', 'wait', 'stop', 'restart', 'logs'] as const;
@@ -29,6 +30,8 @@ export interface Args {
     noGrailsEnv: boolean;
     rsbuildEnv: string[] | null;
     noRsbuildEnv: boolean;
+    rsbuildPort: number | null;
+    noRsbuildPort: boolean;
 }
 
 // Flags by kind. A switch has a --no- form; null means not given.
@@ -39,11 +42,12 @@ const FLAGS = {
     follow: 'follow',
     f: 'follow',
     'no-grails-env': 'noGrailsEnv',
-    'no-rsbuild-env': 'noRsbuildEnv'
+    'no-rsbuild-env': 'noRsbuildEnv',
+    'no-rsbuild-port': 'noRsbuildPort'
 } as const;
 const SWITCHES = {'agent-login': 'agentLogin', lan: 'lan'} as const;
 const VALUES = {dir: 'dir', owner: 'owner', grep: 'grep'} as const;
-const NUMBERS = {timeout: 'timeout', n: 'n'} as const;
+const NUMBERS = {timeout: 'timeout', n: 'n', 'rsbuild-port': 'rsbuildPort'} as const;
 const LISTS = {'grails-env': 'grailsEnv', 'rsbuild-env': 'rsbuildEnv'} as const;
 
 function has<T extends object>(o: T, k: string): k is Extract<keyof T, string> {
@@ -69,7 +73,9 @@ export function parseArgs(argv: string[]): Args {
         grailsEnv: null,
         noGrailsEnv: false,
         rsbuildEnv: null,
-        noRsbuildEnv: false
+        noRsbuildEnv: false,
+        rsbuildPort: null,
+        noRsbuildPort: false
     };
     const positionals: string[] = [];
     const rest = [...argv];
@@ -151,6 +157,8 @@ export interface Plan {
     lan: boolean | null;
     grailsEnv: Env | null;
     rsbuildEnv: Env | null;
+    /** The port Rsbuild must run on. False for any free pair. */
+    rsbuildPort: number | false | null;
     /** Who starts it: --owner, else XH_SERVER_OWNER. Null keeps the stack's last owner. */
     owner: string | null;
 }
@@ -189,7 +197,10 @@ export function plan(a: Args, env: NodeJS.ProcessEnv = process.env): Plan {
     // status and the tools that read it take each port from the stack's slot.
     for (const key of SLOT_PORT_VARS) {
         if (rsbuildEnv && key in rsbuildEnv) {
-            fail(`--rsbuild-env cannot set ${key}: xh-server sets it from the stack's port pair`);
+            fail(
+                `--rsbuild-env cannot set ${key}: xh-server sets it from the stack's port pair. ` +
+                    'To require a port, use --rsbuild-port.'
+            );
         }
     }
 
@@ -202,10 +213,22 @@ export function plan(a: Args, env: NodeJS.ProcessEnv = process.env): Plan {
         if (!roles.includes('rsbuild')) fail('--lan is for rsbuild: include rsbuild');
         checkLan(a.lan, rsbuildEnv);
     }
+    if (a.rsbuildPort !== null || a.noRsbuildPort) {
+        if (!startLike) fail('--rsbuild-port only applies to start and restart');
+        if (!roles.includes('rsbuild')) fail('--rsbuild-port is for rsbuild: include rsbuild');
+    }
+    if (a.rsbuildPort !== null) {
+        if (a.noRsbuildPort) fail('pass --rsbuild-port or --no-rsbuild-port, not both');
+        const last = RSBUILD_BASE + SLOTS - 1;
+        if (a.rsbuildPort < RSBUILD_BASE || a.rsbuildPort > last) {
+            fail(`--rsbuild-port takes a port from ${RSBUILD_BASE} to ${last}`);
+        }
+    }
+    const rsbuildPort = a.noRsbuildPort ? false : a.rsbuildPort;
     if (a.owner !== null && !startLike) fail('--owner only applies to start and restart');
     if (a.follow && a.command !== 'logs') fail('--follow only applies to logs');
     const owner = startLike ? a.owner || env.XH_SERVER_OWNER || null : null;
-    return {roles, agentLogin: a.agentLogin, lan: a.lan, grailsEnv, rsbuildEnv, owner};
+    return {roles, agentLogin: a.agentLogin, lan: a.lan, grailsEnv, rsbuildEnv, rsbuildPort, owner};
 }
 
 export const HELP = `xh-server: run a Hoist app's dev servers, Rsbuild and Grails.
@@ -229,6 +252,11 @@ that started them, and log to a file that \`logs\` reads. Run from anywhere in t
 Rsbuild runs the app's \`start\` script in client-app. Grails runs \`./gradlew bootRun\`. Both build
 against the local checkouts in xh-checkouts.local.json at the repo root. Change those with
 xh-checkouts set or remove, then restart.
+
+Port, for an app that only works on one, such as for CORS or an OAuth callback:
+  --rsbuild-port PORT     rsbuild: run on this port, 3000 to 3009, or fail and say what holds it.
+                          Grails takes the matching port, so 3000 needs 8080 free too. restart
+                          keeps it. --no-rsbuild-port goes back to any free pair.
 
 Environment, for that run only (.env files are untouched):
   --agent-login           grails: the app's throwaway agent login, from agentLogin in the app's

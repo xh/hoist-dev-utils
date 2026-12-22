@@ -387,6 +387,7 @@ ones:
 | Option | Effect |
 |--------|--------|
 | `--agent-login` | Run Grails with the app's throwaway agent login. |
+| `--rsbuild-port PORT` | Run Rsbuild on this port, or fail. See [Require a port](#require-a-port). |
 | `--lan` | Serve the app to other devices on your network. See [Test on a phone](#test-on-a-phone). |
 | `--grails-env KEY=VAL` | Set a variable for Grails, for that run only. |
 | `--rsbuild-env KEY=VAL` | Set a variable for Rsbuild, for that run only, for example `XH_DEV_LAZY_COMPILATION=false`. Not `XH_DEV_PORT` or `XH_DEV_GRAILS_PORT`, which come from the stack's port pair. |
@@ -404,6 +405,26 @@ keeps the stack's last owner.
 
 Every Grails server runs with `APP_<APP>_MULTI_INSTANCE_ENABLED=false`, so two local servers of
 one app never join one Hazelcast cluster.
+
+### Require a port
+
+Some apps work on one frontend port only, usually 3000, because of CORS rules or a registered OAuth
+callback. By default `start` takes the first free pair, which may not be 3000. Pass
+`--rsbuild-port` to require the port:
+
+```sh
+xh-server start --rsbuild-port 3000
+```
+
+If the port is in use, the command starts nothing, exits with code 1 and says what holds the port.
+It never stops the other process.
+
+The port can be 3000 to 3009. Grails takes the matching port of the pair, so `--rsbuild-port 3000`
+needs 8080 free too. If this app already runs on another pair, move both servers with
+`xh-server restart --rsbuild-port 3000`.
+
+`restart` keeps the requirement, and checks the ports before it stops anything.
+`--no-rsbuild-port` drops it.
 
 ### Test on a phone
 

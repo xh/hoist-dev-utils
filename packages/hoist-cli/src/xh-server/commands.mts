@@ -31,7 +31,7 @@ import {
     type Listener,
     type Step
 } from './procs.mts';
-import {scan, type RoleView, type Stack} from './scan.mts';
+import {scan, type RoleView, type Scan, type Stack} from './scan.mts';
 import {
     files,
     readRole,
@@ -61,6 +61,8 @@ interface Launch {
     lan: boolean;
     grailsEnv: Env;
     rsbuildEnv: Env;
+    /** The port Rsbuild must run on, or null for any free pair. */
+    rsbuildPort: number | null;
     /** From --owner or XH_SERVER_OWNER. Null keeps the stack's last owner. */
     owner: string | null;
 }
@@ -138,6 +140,61 @@ async function busyPorts(
     return busy;
 }
 
+/** What holds a port that this start needs, or null if it is free. */
+async function portHolder(
+    stack: Stack,
+    sc: Scan,
+    role: Role,
+    port: number,
+    isFree: typeof portFree
+): Promise<string | null> {
+    for (const s of sc.stacks.values()) {
+        if (s === stack || s.view[role].port !== port) continue;
+        const dir = tilde(s.root);
+        return `${s.app} ${role} in ${dir}. To stop it: xh-server stop ${role} --dir ${dir}`;
+    }
+    // This stack's own server, which a restart stops first.
+    const own = stack.view[role].port === port;
+    const other = sc.ports?.get(port)?.find(l => !own || !fitsRole(role, l.cmd));
+    // lsof and ss may not list a process of another user, so try the port too.
+    if (!other) return own || (await isFree(port)) ? null : 'a process that xh-server cannot see';
+    return `pid ${other.pid}` + (other.cmd ? `: ${other.cmd.slice(0, 120)}` : '');
+}
+
+/**
+ * Fail unless Rsbuild can run on the port from --rsbuild-port, with Grails on the matching one.
+ * launching: the servers about to start. Any other running server of the stack stays where it is.
+ */
+export async function checkRsbuildPort(
+    stack: Stack,
+    sc: Scan,
+    port: number,
+    launching: Role[],
+    isFree = portFree
+) {
+    const slot = slotOf(port)!;
+    const anyPair = 'To use any free pair instead, pass --no-rsbuild-port.';
+    for (const role of ROLES) {
+        const needed = portFor(role, slot);
+        const running = stack.view[role].port;
+        if (running !== null && !launching.includes(role)) {
+            if (running === needed) continue;
+            // restart refuses a server started outside xh-server, but stop works on it.
+            const fix = ROLES.some(r => stack.view[r].external)
+                ? `To move it: xh-server stop, then xh-server start --rsbuild-port ${port}`
+                : `To move both servers: xh-server restart --rsbuild-port ${port}`;
+            fail(
+                `rsbuild must run on ${port}, but this app's ${role} already runs on ${running}. ` +
+                    `${fix}\n${anyPair}`
+            );
+        }
+        const holder = await portHolder(stack, sc, role, needed, isFree);
+        if (!holder) continue;
+        const why = role === 'grails' ? ` (Grails, paired with rsbuild ${port})` : '';
+        fail(`port ${needed}${why} is in use by ${holder}\n${anyPair}`);
+    }
+}
+
 /**
  * The checkouts a server builds with, as the app will read them: npm packages for Rsbuild,
  * Gradle builds for Grails. A bad file or entry fails the app's own build, which logs why.
@@ -210,7 +267,9 @@ function launchRole(
         checkouts,
         env: roleEnv,
         owner,
-        ...(role === 'grails' ? {agentLogin: launch.agentLogin} : {lan: launch.lan})
+        ...(role === 'grails'
+            ? {agentLogin: launch.agentLogin}
+            : {lan: launch.lan, rsbuildPort: launch.rsbuildPort})
     });
     const urls = role === 'rsbuild' && launch.lan ? lanUrls(port) : null;
     console.log(`${role}: starting${modeText(checkouts, login, urls, roleEnv)} on ${port}`);
@@ -255,11 +314,18 @@ async function startRoles(
     const stack = sc.stacks.get(root)!;
     const {view, states} = stack;
     const runningPort = view.grails.port ?? view.rsbuild.port;
-    const slot = pickSlot({
-        current: runningPort != null ? slotOf(runningPort) : null,
-        previous,
-        busy: await busyPorts(stack, sc.stacks, sc.ports)
-    });
+    let slot: number | null;
+    if (launch.rsbuildPort !== null && roles.includes('rsbuild')) {
+        const launching = roles.filter(r => view[r].state === 'stopped');
+        await checkRsbuildPort(stack, sc, launch.rsbuildPort, launching);
+        slot = slotOf(launch.rsbuildPort);
+    } else {
+        slot = pickSlot({
+            current: runningPort != null ? slotOf(runningPort) : null,
+            previous,
+            busy: await busyPorts(stack, sc.stacks, sc.ports)
+        });
+    }
     if (slot === null) fail(`no free port pair in 3000-${2999 + SLOTS} / 8080-${8079 + SLOTS}`);
     // A start from a caller with no owner, such as a status bar, keeps the stack's owner.
     const owner = launch.owner ?? lastOwner(states);
@@ -268,6 +334,11 @@ async function startRoles(
         if (!roles.includes(role)) continue;
         if (view[role].state !== 'stopped') {
             reportRunning(stack, role, view[role], plan);
+            // It runs on the port already, so a later restart need only know to keep it.
+            const state = states[role];
+            if (role === 'rsbuild' && plan.rsbuildPort !== null && state && !view[role].external) {
+                writeRole(stack.dir, {...state, rsbuildPort: launch.rsbuildPort});
+            }
             continue;
         }
         const grailsPort = view.grails.port ?? portFor('grails', slot);
@@ -283,6 +354,7 @@ export async function start(root: string, plan: Plan) {
         lan: !!plan.lan,
         grailsEnv: plan.grailsEnv ?? {},
         rsbuildEnv: plan.rsbuildEnv ?? {},
+        rsbuildPort: plan.rsbuildPort || null,
         owner: plan.owner
     };
     await startRoles(root, roles, launch, plan);
@@ -305,6 +377,7 @@ export function restartLaunch(plan: Plan, last: Record<Role, RoleState | null>):
         lan: plan.lan ?? !!last.rsbuild?.lan,
         grailsEnv: plan.grailsEnv ?? last.grails?.env ?? {},
         rsbuildEnv: plan.rsbuildEnv ?? last.rsbuild?.env ?? {},
+        rsbuildPort: (plan.rsbuildPort ?? last.rsbuild?.rsbuildPort) || null,
         owner: plan.owner
     };
     checkLan(launch.lan, launch.rsbuildEnv);
@@ -313,8 +386,9 @@ export function restartLaunch(plan: Plan, last: Record<Role, RoleState | null>):
 
 /**
  * Like start, but each setting not given keeps the one the server last ran with: the Grails
- * agent login and --grails-env, and Rsbuild's --lan and --rsbuild-env. Each server reads the
- * checkouts file afresh. A stack that runs keeps its port pair, so open browser tabs still reach it.
+ * agent login and --grails-env, and Rsbuild's --lan, --rsbuild-env and --rsbuild-port. Each server
+ * reads the checkouts file afresh. A stack that runs keeps its port pair, so open browser tabs
+ * still reach it.
  */
 export async function restart(root: string, plan: Plan) {
     const {roles} = plan;
@@ -327,8 +401,20 @@ export async function restart(root: string, plan: Plan) {
     }
     const launch = restartLaunch(plan, stack.states);
     if (launch.agentLogin && roles.includes('grails')) checkAgentLogin(root, stack.app);
+    // Before the stop, so a port that is taken leaves the running servers alone.
+    if (launch.rsbuildPort !== null && roles.includes('rsbuild')) {
+        await checkRsbuildPort(stack, sc, launch.rsbuildPort, roles);
+    }
     const previous = runningSlot(stack.view);
     await stop(root, roles);
+    if (launch.rsbuildPort !== null) {
+        // Without lsof or ss, stop can't wait for the Grails JVM. Let it free its port.
+        const deadline = Date.now() + 15_000;
+        for (const role of roles) {
+            const port = stack.view[role].port;
+            while (port && !(await portFree(port)) && Date.now() < deadline) await sleep(250);
+        }
+    }
     await startRoles(root, roles, launch, plan, previous);
 }
 

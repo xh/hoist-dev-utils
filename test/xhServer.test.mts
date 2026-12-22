@@ -6,6 +6,7 @@
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import {after, describe, it} from 'node:test';
@@ -18,6 +19,7 @@ import {
 import {parseArgs, plan, rolesOf} from '../packages/hoist-cli/src/xh-server/args.mts';
 import {main} from '../packages/hoist-cli/src/xh-server/cli.mts';
 import {
+    checkRsbuildPort,
     followLog,
     grepRegExp,
     lastOwner,
@@ -33,6 +35,7 @@ import {
     parseSs,
     pidAlive,
     pingHost,
+    portFree,
     startRunner
 } from '../packages/hoist-cli/src/xh-server/procs.mts';
 import {externalRoot, scan} from '../packages/hoist-cli/src/xh-server/scan.mts';
@@ -448,6 +451,164 @@ describe('owner', () => {
         assert.equal(lastOwner({rsbuild, grails}), 'new');
         assert.equal(lastOwner({rsbuild, grails: {...grails, owner: null}}), 'old');
         assert.equal(lastOwner({rsbuild: null, grails: null}), null);
+    });
+});
+
+//------------------------
+// Required port
+//------------------------
+describe('--rsbuild-port', () => {
+    const planOf = (...argv: string[]) => plan(parseArgs(argv), {});
+    type Ports = {rsbuild?: number; grails?: number};
+    const stackOf = (root: string, {rsbuild, grails}: Ports = {}) =>
+        ({
+            root,
+            app: path.basename(root),
+            view: {rsbuild: {port: rsbuild ?? null}, grails: {port: grails ?? null}}
+        }) as any;
+    const RSBUILD = 'node /a/node_modules/.bin/rsbuild dev';
+    /** Check port 3000 for /dev/mine. listening: {port: command}. */
+    const check = (
+        mine: Ports,
+        launching: ('rsbuild' | 'grails')[],
+        listening: Record<number, string> = {},
+        others: any[] = [],
+        isFree = true
+    ) => {
+        const stack = stackOf('/dev/mine', mine);
+        const ports = new Map(
+            Object.entries(listening).map(([p, cmd]) => [Number(p), [{pid: 42, host: '*', cmd}]])
+        );
+        const stacks = new Map([stack, ...others].map(s => [s.root, s]));
+        return checkRsbuildPort(stack, {stacks, ports}, 3000, launching, async () => isFree);
+    };
+    const both: ('rsbuild' | 'grails')[] = ['rsbuild', 'grails'];
+
+    it('takes a port in the Rsbuild range, on start and restart', () => {
+        assert.equal(planOf('start').rsbuildPort, null);
+        assert.equal(planOf('start', '--rsbuild-port', '3000').rsbuildPort, 3000);
+        assert.equal(planOf('restart', 'rsbuild', '--rsbuild-port=3009').rsbuildPort, 3009);
+        assert.equal(planOf('restart', '--no-rsbuild-port').rsbuildPort, false);
+        for (const bad of ['2999', '3010', '8080']) {
+            throwsUser(() => planOf('start', '--rsbuild-port', bad), /from 3000 to 3009/);
+        }
+        throwsUser(() => planOf('start', 'grails', '--rsbuild-port', '3000'), /include rsbuild/);
+        throwsUser(() => planOf('stop', '--rsbuild-port', '3000'), /only applies to start/);
+        throwsUser(
+            () => planOf('start', '--rsbuild-port', '3000', '--no-rsbuild-port'),
+            /not both/
+        );
+    });
+
+    it('is kept by a restart until dropped or changed', () => {
+        const last = {rsbuild: {rsbuildPort: 3000}, grails: null} as any;
+        assert.equal(restartLaunch(planOf('restart'), last).rsbuildPort, 3000);
+        assert.equal(restartLaunch(planOf('restart', '--no-rsbuild-port'), last).rsbuildPort, null);
+        const moved = planOf('restart', '--rsbuild-port', '3002');
+        assert.equal(restartLaunch(moved, last).rsbuildPort, 3002);
+    });
+
+    it('passes when the pair is free or held by the servers it restarts', async () => {
+        await check({}, both, {3001: RSBUILD});
+        await check({rsbuild: 3000, grails: 8080}, both, {3000: RSBUILD, 8080: '/bin/java -jar'});
+        await check({grails: 8080}, ['rsbuild'], {8080: '/bin/java -jar'});
+        await check({rsbuild: 3001, grails: 8081}, both, {3001: RSBUILD});
+    });
+
+    it('names what holds either port of the pair', async () => {
+        await assert.rejects(check({}, both, {3000: 'python -m http.server'}), {
+            message: /port 3000 is in use by pid 42: python -m http.server/
+        });
+        await assert.rejects(check({}, both, {8080: 'nginx'}), {
+            message: /port 8080 \(Grails, paired with rsbuild 3000\) is in use by pid 42: nginx/
+        });
+        // A server that is still starting holds its port before it listens.
+        await assert.rejects(check({}, both, {}, [stackOf('/dev/jobsite', {rsbuild: 3000})]), {
+            message: /jobsite rsbuild in .*xh-server stop rsbuild --dir \/dev\/jobsite/
+        });
+        // Another process shares the port with the server to restart.
+        await assert.rejects(check({rsbuild: 3000}, both, {3000: 'socat proxy'}), {
+            message: /pid 42: socat proxy/
+        });
+    });
+
+    it('fails when a server that stays up is on another pair', async () => {
+        await assert.rejects(check({grails: 8081}, ['rsbuild']), {
+            message: /grails already runs on 8081.*restart --rsbuild-port 3000/
+        });
+        await assert.rejects(check({rsbuild: 3001}, ['grails']), {
+            message: /rsbuild already runs on 3001/
+        });
+        const stack = stackOf('/dev/mine', {grails: 8081});
+        stack.view.grails.external = true;
+        const sc = {stacks: new Map([[stack.root, stack]]), ports: new Map()};
+        await assert.rejects(
+            checkRsbuildPort(stack, sc, 3000, ['rsbuild'], async () => true),
+            {
+                message: /xh-server stop, then xh-server start --rsbuild-port 3000/
+            }
+        );
+    });
+
+    it('fails on a port held by a process that lsof and ss do not list', async () => {
+        await assert.rejects(check({}, both, {}, [], false), {
+            message: /port 3000 is in use by a process that xh-server cannot see/
+        });
+        const stack = stackOf('/dev/mine');
+        const sc = {stacks: new Map([[stack.root, stack]]), ports: null};
+        await checkRsbuildPort(stack, sc, 3000, both, async () => true);
+        await assert.rejects(checkRsbuildPort(stack, sc, 3000, both, async () => false));
+    });
+
+    it('sees a port held on one address only', async () => {
+        const srv = net.createServer();
+        await new Promise<void>(resolve => srv.listen(0, '127.0.0.1', resolve));
+        const {port} = srv.address() as net.AddressInfo;
+        assert.equal(await portFree(port), false);
+        await new Promise(resolve => srv.close(resolve));
+        assert.equal(await portFree(port), true);
+    });
+
+    it('leaves the server running when a restart cannot have the port', async () => {
+        const root = makeApp(newDev(), 'toolbox');
+        process.env.XH_SERVER_STATE_DIR = path.join(tmp, 'port-state');
+        const dir = stackDir(root);
+        const steps = [
+            {cmd: process.execPath, args: ['-e', 'setInterval(() => {}, 1000)'], cwd: tmp}
+        ];
+        const pid = startRunner(dir, 'rsbuild', steps, {});
+        // Hold 3009. If something else holds it already, that serves as well.
+        const srv = net.createServer();
+        await new Promise<void>(resolve => {
+            srv.once('error', () => resolve());
+            srv.listen(3009, resolve);
+        });
+        try {
+            writeRole(dir, {
+                version: 1,
+                role: 'rsbuild',
+                root,
+                app: 'toolbox',
+                port: 3999,
+                pid,
+                startedAt: '2026-12-02T10:00:00.000Z',
+                checkouts: [],
+                env: {}
+            });
+            const argv = ['restart', 'rsbuild', '--rsbuild-port', '3009', '--dir', root];
+            assert.equal(await main(argv), 1);
+            assert.ok(pidAlive(pid));
+            assert.equal(readRole(dir, 'rsbuild')!.stopRequestedAt, undefined);
+
+            // A start that finds Rsbuild on the port records it for later restarts.
+            writeRole(dir, {...readRole(dir, 'rsbuild')!, port: 3008});
+            assert.equal(await main(['start', 'rsbuild', '--rsbuild-port=3008', '--dir', root]), 0);
+            assert.equal(readRole(dir, 'rsbuild')!.rsbuildPort, 3008);
+        } finally {
+            srv.close();
+            if (pidAlive(pid)) process.kill(-pid, 'SIGKILL');
+            delete process.env.XH_SERVER_STATE_DIR;
+        }
     });
 });
 

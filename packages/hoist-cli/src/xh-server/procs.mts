@@ -133,13 +133,21 @@ export function pingHost(host: string): string {
     return ['*', '0.0.0.0', '::', '[::]'].includes(host) ? 'localhost' : host;
 }
 
-/** Whether a port is free to listen on. For when listeners() can't tell. */
-export function portFree(port: number): Promise<boolean> {
-    return new Promise(resolve => {
-        const srv = net.createServer();
-        srv.once('error', () => resolve(false));
-        srv.listen(port, () => srv.close(() => resolve(true)));
-    });
+/**
+ * Whether a port is free to listen on. For when listeners() can't tell. Tries each address, since
+ * macOS lets one process listen on all of them while another holds only localhost.
+ */
+export async function portFree(port: number): Promise<boolean> {
+    for (const host of ['::', '0.0.0.0', '::1', '127.0.0.1']) {
+        const busy = await new Promise<boolean>(resolve => {
+            const srv = net.createServer();
+            // Any other error means this machine lacks the address, such as with IPv6 off.
+            srv.once('error', (e: NodeJS.ErrnoException) => resolve(e.code === 'EADDRINUSE'));
+            srv.listen(port, host, () => srv.close(() => resolve(false)));
+        });
+        if (busy) return false;
+    }
+    return true;
 }
 
 export function procCwd(pid: number): string | null {

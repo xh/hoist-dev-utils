@@ -41,6 +41,8 @@ export interface RoleState {
     agentLogin?: boolean;
     /** Rsbuild: listen on every network interface, from --lan. */
     lan?: boolean;
+    /** Rsbuild: the port it must run on, from --rsbuild-port. */
+    rsbuildPort?: number | null;
     /** Who started it, from --owner or XH_SERVER_OWNER, else the stack's last owner. */
     owner?: string | null;
 }
