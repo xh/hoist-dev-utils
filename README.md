@@ -663,7 +663,11 @@ without `.md`, because a release would leave its entries out. It warns on lines 
 
 ### Release
 
-Run `xh-changelog release 92.1.0`, review and edit the new block in `CHANGELOG.md`, then commit.
+Run `xh-changelog release 92.1.0`, curate the new block in `CHANGELOG.md`, then commit.
+
+To curate, merge entries that overlap, cut detail that readers do not need, and put the most
+important entries first. In Claude Code, the `/xh:curate-changelog` skill from the `xh` plugin does
+this pass on the block, for you to review.
 
 - Sections follow the config order. Within a section, bullets follow fragment file name order.
   Prose that opens a fragment's section goes above the bullets. Prose that follows a bullet, such

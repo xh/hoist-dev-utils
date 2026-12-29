@@ -714,7 +714,7 @@ describe('xh-changelog preview', () => {
 });
 
 describe('xh-changelog release', () => {
-    const {cli, at, read, write} = tempRepo(WITH_CONFIG);
+    const {cli, logs, at, read, write} = tempRepo(WITH_CONFIG);
 
     it('assembles fragments into CHANGELOG.md and deletes them', () => {
         cli('init');
@@ -751,6 +751,30 @@ describe('xh-changelog release', () => {
         write('changelog.d/a.md', '### 💥 Breaking Changes\n\n* Removed A.\n');
         assert.equal(cli('release', '1.2.0'), 1);
         assert.equal(cli('release', '1.2.0', '--allow-breaking'), 0);
+    });
+
+    it('suggests curation only for more than a few entries from separate fragments', () => {
+        const addFragment = (name, n) => {
+            const bullets = Array.from({length: n}, (_, i) => `* Fixed ${name} ${i}.\n`);
+            write(`changelog.d/${name}.md`, `### 🐞 Bug Fixes\n\n${bullets.join('')}`);
+        };
+
+        // Few entries.
+        addFragment('a', 3);
+        addFragment('b', 2);
+        assert.equal(cli('release', '1.2.0'), 0);
+        assert.match(logs.at(-1), /^Review and edit/);
+
+        // Many entries, in few fragments.
+        addFragment('a', 3);
+        addFragment('b', 3);
+        assert.equal(cli('release', '1.3.0'), 0);
+        assert.match(logs.at(-1), /curate the 1\.3\.0 block .* \/xh:curate-changelog/);
+
+        // One fragment, such as one that is curated already.
+        addFragment('a', 6);
+        assert.equal(cli('release', '1.4.0'), 0);
+        assert.match(logs.at(-1), /^Review and edit/);
     });
 });
 
