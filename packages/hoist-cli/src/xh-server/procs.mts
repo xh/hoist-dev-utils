@@ -150,10 +150,12 @@ export async function portFree(port: number): Promise<boolean> {
     return true;
 }
 
+/** A process's working folder, or null if it can't be read. The folder itself may be gone. */
 export function procCwd(pid: number): string | null {
     if (process.platform === 'linux') {
         try {
-            return fs.readlinkSync(`/proc/${pid}/cwd`);
+            // Linux marks a folder that is gone, such as a deleted worktree.
+            return fs.readlinkSync(`/proc/${pid}/cwd`).replace(/ \(deleted\)$/, '');
         } catch {
             return null;
         }

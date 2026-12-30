@@ -5,6 +5,8 @@
  * Copyright © 2026 Extremely Heavy Industries Inc.
  */
 import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {once} from 'node:events';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
@@ -25,7 +27,8 @@ import {
     lastOwner,
     restartLaunch,
     rsbuildEnv,
-    runningSlot
+    runningSlot,
+    stop
 } from '../packages/hoist-cli/src/xh-server/commands.mts';
 import {lanUrls} from '../packages/hoist-cli/src/xh-server/lan.mts';
 import {pickSlot, portFor, slotOf} from '../packages/hoist-cli/src/xh-server/ports.mts';
@@ -47,7 +50,7 @@ import {
     stackDirs,
     writeRole
 } from '../packages/hoist-cli/src/xh-server/state.mts';
-import {sleep, XhServerError} from '../packages/hoist-cli/src/xh-server/util.mts';
+import {hasCommand, sleep, XhServerError} from '../packages/hoist-cli/src/xh-server/util.mts';
 
 //------------------------
 // Fixtures - throwaway layouts under the OS temp dir.
@@ -412,6 +415,75 @@ describe('runner', {skip: process.platform === 'win32'}, () => {
         for (let i = 0; i < 50 && pidAlive(pid); i++) await sleep(100);
         assert.ok(!pidAlive(pid));
         assert.equal(JSON.parse(fs.readFileSync(files.exit(dir, 'grails'), 'utf8')).code, 143);
+    });
+});
+
+/** Whether listeners() can see processes here. Without lsof or ss, stop signals no JVM. */
+const canList = process.platform !== 'win32' && (hasCommand('lsof') || hasCommand('ss'));
+
+describe('stop', {skip: !canList}, () => {
+    const node = process.execPath;
+    const idle = ['-e', 'setInterval(() => {}, 1000)'];
+    const gone = async (pid: number) => {
+        for (let i = 0; i < 50 && pidAlive(pid); i++) await sleep(100);
+        return !pidAlive(pid);
+    };
+
+    /**
+     * Stop the Grails of one app while a JVM that runs in cwd listens on its port. The JVM is
+     * node under the name java, outside the runner's process group as under a Gradle daemon.
+     */
+    async function stopWithJvm(root: string, cwd: string) {
+        const java = path.join(newDev(), 'java');
+        fs.mkdirSync(path.dirname(java), {recursive: true});
+        fs.symlinkSync(node, java);
+        let port = 8089;
+        while (!(await portFree(port))) port--;
+        assert.ok(slotOf(port) !== null, 'no free Grails port to test with');
+
+        const listen = `require('net').createServer().listen(${port}, () => console.log('up'))`;
+        const jvm = spawn(java, ['-e', listen], {cwd, stdio: ['ignore', 'pipe', 'inherit']});
+        const home = process.env.XH_SERVER_STATE_DIR;
+        process.env.XH_SERVER_STATE_DIR = path.join(newDev(), 'state');
+        let runner: number | null = null;
+        try {
+            await once(jvm.stdout, 'data');
+            const dir = stackDir(root);
+            runner = startRunner(dir, 'grails', [{cmd: node, args: idle, cwd: root}], {});
+            writeRole(dir, {
+                version: 1,
+                role: 'grails',
+                root,
+                app: 'toolbox',
+                port,
+                pid: runner,
+                startedAt: new Date().toISOString(),
+                checkouts: [],
+                env: {}
+            });
+            await sleep(500);
+            await stop(root, ['grails']);
+            assert.ok(await gone(runner), 'the runner still runs');
+            await sleep(300);
+            return {jvmAlive: pidAlive(jvm.pid) && jvm.exitCode === null && !jvm.signalCode};
+        } finally {
+            if (home === undefined) delete process.env.XH_SERVER_STATE_DIR;
+            else process.env.XH_SERVER_STATE_DIR = home;
+            jvm.kill('SIGKILL');
+            if (runner && pidAlive(runner)) process.kill(-runner, 'SIGKILL');
+        }
+    }
+
+    it("stops the app's own JVM, which runs outside the runner's process group", async () => {
+        const root = makeApp(newDev(), 'toolbox');
+        assert.equal((await stopWithJvm(root, root)).jvmAlive, false);
+    });
+
+    it("leaves another app's JVM on the same port alone", async () => {
+        const dev = newDev();
+        const root = makeApp(dev, 'toolbox');
+        const other = makeApp(dev, 'jobsite', 'jobsite');
+        assert.equal((await stopWithJvm(root, other)).jvmAlive, true);
     });
 });
 

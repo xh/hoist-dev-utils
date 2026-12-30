@@ -27,11 +27,12 @@ import {
     killPid,
     pidAlive,
     portFree,
+    procCwd,
     startRunner,
     type Listener,
     type Step
 } from './procs.mts';
-import {scan, type RoleView, type Scan, type Stack} from './scan.mts';
+import {externalRoot, scan, type RoleView, type Scan, type Stack} from './scan.mts';
 import {
     files,
     readRole,
@@ -450,12 +451,14 @@ export async function stop(root: string, roles: Role[]) {
             writeRole(stack.dir, {...state, stopRequestedAt: now()});
             // Gradle runs the app JVM under its daemon, outside the runner's process group:
             // signal the Java process on the Grails port too. The Rsbuild dev server is in the
-            // group, and any other process on its port, such as a LAN proxy, is not ours.
+            // group, and any other process on its port, such as a LAN proxy, is not ours. Nor is a
+            // JVM of another app: two stacks started at once can take the same port pair.
             const jvms =
                 role === 'grails'
                     ? (sc.ports?.get(state.port) ?? [])
                           .filter(l => l.pid !== state.pid && fitsRole('grails', l.cmd))
                           .map(l => l.pid)
+                          .filter(pid => externalRoot(procCwd(pid)) === root)
                     : [];
             const pids = [state.pid!, ...jvms];
             killGroup(state.pid!, 'SIGTERM');
