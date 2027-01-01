@@ -1,10 +1,3 @@
-/*
- * This file belongs to Hoist, an application development toolkit
- * developed by Extremely Heavy Industries (www.xh.io | info@xh.io)
- *
- * Copyright © 2026 Extremely Heavy Industries Inc.
- */
-
 // Hand-written declarations for configureVitest.js. Keep in step with its JSDoc and with
 // TEST_OPTIONS there - test/declarations.test.js checks the keys. No vite or vitest types, as
 // `vitest/config` does not resolve from this package under pnpm.

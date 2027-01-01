@@ -1,9 +1,3 @@
-/*
- * This file belongs to Hoist, an application development toolkit
- * developed by Extremely Heavy Industries (www.xh.io | info@xh.io)
- *
- * Copyright © 2026 Extremely Heavy Industries Inc.
- */
 import type {Role} from './util.mts';
 
 /** Each stack gets a slot n: Rsbuild on 3000+n and Grails on 8080+n. */

@@ -778,8 +778,8 @@ under `src/`. `pnpm build` compiles it to `dist/`, which the publish workflows d
 Node strips their types. Both packages need Node 22.18 or later. Keep the sources to erasable syntax, so no
 enums, namespaces or parameter properties. Run `pnpm typecheck` to check the types.
 
-------------------------------------------
+---
 
-☎️ info@xh.io | <https://xh.io>
+info@xh.io | <https://xh.io>
 
-Copyright © 2026 Extremely Heavy Industries Inc.
+Copyright Extremely Heavy Industries, Inc.

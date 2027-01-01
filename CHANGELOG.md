@@ -1637,9 +1637,3 @@ plugin we had been using in favor of `core-js@3` for polyfills (as of 7.5).
 * webpack-cli `3.2 → 3.3`
 
 [Commit Log](https://github.com/xh/hoist-dev-utils/compare/v3.6.0...v3.7.0)
-
-------------------------------------------
-
-☎️ info@xh.io | <https://xh.io>
-
-Copyright © 2026 Extremely Heavy Industries Inc.

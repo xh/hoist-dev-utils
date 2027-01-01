@@ -1,10 +1,3 @@
-/*
- * This file belongs to Hoist, an application development toolkit
- * developed by Extremely Heavy Industries (www.xh.io | info@xh.io)
- *
- * Copyright © 2026 Extremely Heavy Industries Inc.
- */
-
 // Runs one dev server for xh-server: the steps in a spec file in order, then records the exit
 // code. xh-server starts it detached, so it leads the process group of all the server's
 // processes, with stdout and stderr in the server's log.
